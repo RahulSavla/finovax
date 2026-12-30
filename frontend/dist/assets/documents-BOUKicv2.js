@@ -1,0 +1,1 @@
+import{q as a}from"./index-cjdf4j1z.js";async function s(){return(await a.get("/api/documents/")).data}async function r(t){const e=new FormData;return e.append("file",t),(await a.post("/api/documents/upload",e,{headers:{"Content-Type":"multipart/form-data"}})).data}async function c(t){await a.delete(`/api/documents/${t}`)}export{c as d,s as l,r as u};

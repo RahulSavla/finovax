@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+.venv/
+node_modules/
+dist/
+*.tsbuildinfo
+frontend/vite.config.d.ts
+__pycache__/
+.pytest_cache/
+*.db*
+chroma_data/
+uploads/
+*.log
+runtime/

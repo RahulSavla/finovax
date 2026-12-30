@@ -1,0 +1,15 @@
+**
+!frontend/
+!frontend/**
+!backend/
+!backend/app/
+!backend/app/**
+!backend/requirements.txt
+!data/
+!data/sample_documents/
+!data/sample_documents/assets/
+!data/sample_documents/assets/finovax_report_banner.jpg
+**/node_modules/
+**/dist/
+**/.env*
+**/__pycache__/

@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: finovax
+      POSTGRES_DB: finovax
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a random hex password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finovax -d finovax"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - files:/storage
+    environment:
+      DATABASE_URL: postgresql+asyncpg://finovax:${POSTGRES_PASSWORD}@postgres:5432/finovax
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Generate a private JWT secret}
+      OPENROUTER_FALLBACK: ${OPENROUTER_FALLBACK:-false}
+      GEMINI_FALLBACK: ${GEMINI_FALLBACK:-false}
+      LLM_PROVIDER: ${LLM_PROVIDER:-google}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-1.5-pro}
+      CORS_ORIGINS: ${PUBLIC_URL:-http://localhost:8001}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8001}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/api/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+volumes:
+  files:
+  pgdata:
