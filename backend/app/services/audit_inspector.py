@@ -12,6 +12,7 @@ from typing import Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.models.financial_data import FinancialDataRecord
 from app.models.document import Document
 
@@ -62,16 +63,17 @@ SEARCH_TERMS = {
 }
 
 
-def _extract_snippet_from_file(file_path: str, metric: str, field_name: str, fallback_label: str, fallback_val: float, unit: str) -> tuple[str, str, str]:
+def _extract_snippet_from_file(file_path: str, metric: str, field_name: str, fallback_label: str, fallback_val: float, unit: str, content: str | None = None) -> tuple[str, str, str]:
     """Read document text and find the best matching line with surrounding context."""
     unavailable = ("Original text excerpt unavailable. Showing the parsed record.",
                    f"{fallback_label}: {fallback_val:,.2f} {unit}", "Parsed record")
-    if not file_path or not os.path.exists(file_path) or not file_path.lower().endswith((".csv", ".txt")):
+    if content is None and (settings.cloud or not file_path or not os.path.exists(file_path) or not file_path.lower().endswith((".csv", ".txt"))):
         return unavailable
 
     try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-            content = f.read()
+        if content is None:
+            with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+                content = f.read()
 
         lines = content.splitlines()
         terms = SEARCH_TERMS.get(metric, [metric.replace("_", " "), field_name.replace("_", " ")])
@@ -232,8 +234,14 @@ async def get_audit_evidence(
     else:
         formatted_val = f"${val:,.2f}"
 
+    content = None
+    if settings.cloud and doc.document_type in ("txt", "csv"):
+        from app.database.cloud import load_file
+        source = await load_file(db, doc.id)
+        if source:
+            content = source.decode("utf-8", errors="ignore")
     snippet, highlight, location = _extract_snippet_from_file(
-        file_path, clean_metric, rec.field_name, label, val, unit
+        file_path, clean_metric, rec.field_name, label, val, unit, content
     )
 
     if location == "Parsed record":

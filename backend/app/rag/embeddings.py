@@ -23,12 +23,10 @@ _model: Any = None
 
 def _should_use_gemini_embeddings() -> bool:
     """Use Gemini HTTP embeddings on Render (512 MB RAM) or when explicitly configured."""
-    if settings.active_provider != "google":
-        return False
     provider = os.getenv("EMBEDDING_PROVIDER", "").strip().lower()
     if provider == "google":
         return True
-    if provider == "local":
+    if provider == "local" or settings.active_provider != "google":
         return False
     return (
         os.getenv("RENDER", "").strip().lower() == "true"
@@ -49,13 +47,14 @@ def _generate_gemini_embeddings(texts: list[str], dimensions: int = 384) -> list
     """Generate unit-normalized embeddings via Gemini batchEmbedContents without loading PyTorch."""
     import httpx
 
+    model = settings.embedding_model if settings.cloud else "gemini-embedding-001"
     url = (
         "https://generativelanguage.googleapis.com/v1beta/"
-        "models/gemini-embedding-001:batchEmbedContents"
+        f"models/{model}:batchEmbedContents"
     )
     headers = {"x-goog-api-key": settings.google_api_key}
     all_vectors: list[list[float]] = []
-    batch_size = 100
+    batch_size = 32
 
     with httpx.Client(timeout=60.0) as client:
         for start in range(0, len(texts), batch_size):
@@ -63,7 +62,7 @@ def _generate_gemini_embeddings(texts: list[str], dimensions: int = 384) -> list
             payload = {
                 "requests": [
                     {
-                        "model": "models/gemini-embedding-001",
+                        "model": f"models/{model}",
                         "content": {"parts": [{"text": text}]},
                         "outputDimensionality": dimensions,
                     }
@@ -72,10 +71,16 @@ def _generate_gemini_embeddings(texts: list[str], dimensions: int = 384) -> list
             }
             resp = client.post(url, json=payload, headers=headers)
             if resp.status_code != 200:
-                raise RuntimeError(f"Gemini embedding API error {resp.status_code}: {resp.text[:300]}")
+                raise RuntimeError(f"Gemini embedding API error {resp.status_code}")
             data = resp.json()
-            for emb in data.get("embeddings", []):
-                all_vectors.append(_l2_normalize(emb["values"]))
+            vectors = data.get("embeddings", [])
+            if len(vectors) != len(batch):
+                raise RuntimeError("Incomplete embedding response")
+            for emb in vectors:
+                values = emb["values"]
+                if len(values) != dimensions or not all(map(math.isfinite, values)) or not any(values):
+                    raise RuntimeError("Invalid embedding vector")
+                all_vectors.append(_l2_normalize(values))
 
     return all_vectors
 

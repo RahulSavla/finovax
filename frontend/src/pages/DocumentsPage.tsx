@@ -7,6 +7,7 @@ import { statusClass, statusLabel } from '@/utils/severity'
 import { cn } from '@/utils/cn'
 import type { DocumentResponse } from '@/types/api'
 
+const uploadMB = import.meta.env.VITE_API_URL ? 3 : 30
 const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.xlsx', '.csv', '.txt']
 
 function UploadZone({
@@ -71,7 +72,7 @@ function UploadZone({
         Drag & drop financial data or <span className="text-accent-cyan hover:underline">browse files</span>
       </p>
       <p className="text-xs text-fv-muted mt-2 max-w-sm text-center relative z-10">
-        PDF, DOCX, XLSX, CSV or TXT · Up to 30 MB per file
+        PDF, DOCX, XLSX, CSV or TXT · Up to {uploadMB} MB per file
       </p>
     </label>
   )
@@ -164,8 +165,8 @@ export function DocumentsPage() {
         errors.push(file.name + ': Choose a PDF, DOCX, XLSX, CSV or TXT file.')
         continue
       }
-      if (!file.size || file.size > 30 * 1024 * 1024) {
-        errors.push(file.name + ': File must be nonempty and at most 30 MB.')
+      if (!file.size || file.size > uploadMB * 1024 * 1024) {
+        errors.push(file.name + ': File must be nonempty and at most ' + uploadMB + ' MB.')
         continue
       }
       setUploadProgress({

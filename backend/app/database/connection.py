@@ -8,7 +8,11 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 _db_url = os.getenv("DATABASE_URL") or settings.sqlite_url
-if _db_url.startswith(("postgres://", "postgresql://")):
+if settings.cloud:
+    if not _db_url.startswith("postgresql://"):
+        raise RuntimeError("Set DATABASE_URL to a direct PostgreSQL connection URI.")
+    _db_url = _db_url.replace("postgresql://", "postgresql+psycopg://", 1)
+elif _db_url.startswith(("postgres://", "postgresql://")):
     _db_url = "postgresql+asyncpg://" + _db_url.split("://", 1)[1]
 
 connect_args = {}
@@ -21,6 +25,8 @@ if "sqlite" in _db_url:
 engine = create_async_engine(
     _db_url,
     echo=False,
+    pool_pre_ping=True,
+    hide_parameters=settings.cloud,
     connect_args=connect_args,
 )
 

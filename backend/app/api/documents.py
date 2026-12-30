@@ -1,5 +1,6 @@
 """Document management API — upload, list, detail, delete, processing status."""
 
+from pathlib import Path
 import uuid
 import logging
 
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from fastapi.security import HTTPAuthorizationCredentials
 
+from app.core.config import settings
 from app.database.connection import get_db
 from app.core.security import decode_access_token, security_scheme
 from app.models.document import Document, DocumentChunk, DocumentStatus
@@ -43,7 +45,6 @@ async def upload_document(
     original_filename = sanitize_filename(file.filename or "unknown")
     extension = validate_file_extension(original_filename)
 
-    from app.core.config import settings
     content = await file.read(settings.max_upload_size_bytes + 1)
     file_size = len(content)
     validate_file_size(file_size)
@@ -57,7 +58,6 @@ async def upload_document(
     stored_filename = f"{document_id}.{extension}"
 
     file_path = await save_upload_file(content, stored_filename, document_id)
-    del content  # Free uploaded bytes buffer before parsing/chunking/embedding
 
     document = Document(
         id=document_id,
@@ -69,21 +69,33 @@ async def upload_document(
         file_path=file_path,
         status=DocumentStatus.PENDING,
     )
-    db.add(document)
-    await db.commit()
-    await db.refresh(document)
+    try:
+        db.add(document)
+        if settings.cloud:
+            from app.database.cloud import store_file
+            await store_file(db, document_id, content)
+        del content
+        await db.commit()
+        await db.refresh(document)
+    except Exception:
+        if settings.cloud:
+            Path(file_path).unlink(missing_ok=True)
+        raise
 
-    # Process document (synchronous for M1 — can be made async with task queue later)
     try:
         document = await process_document(document_id, file_path, extension, db)
     except Exception as e:
         logger.error(f"Processing failed for {document_id}: {e}", exc_info=True)
         try:
             document.status = DocumentStatus.FAILED
-            document.error_message = str(e)[:500]
+            document.error_message = "Upload processing failed" if settings.cloud else str(e)[:500]
             await db.commit()
         except Exception:
             pass
+
+    finally:
+        if settings.cloud:
+            Path(file_path).unlink(missing_ok=True)
 
     return DocumentResponse.model_validate(document)
 
@@ -155,7 +167,8 @@ async def delete_document(
     # Delete from ChromaDB
     try:
         from app.rag.vector_store import delete_document_chunks
-        delete_document_chunks(document_id)
+        if not settings.cloud:
+            delete_document_chunks(document_id)
     except Exception as e:
         logger.warning(f"Failed to delete ChromaDB chunks for {document_id}: {e}")
         raise HTTPException(503, "Index unavailable. Retry deletion later.") from e

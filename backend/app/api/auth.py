@@ -54,6 +54,10 @@ def _mask_email(email: str) -> str:
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 async def register(data: UserRegister, db: AsyncSession = Depends(get_db)):
     """Register a new user account with normalized fields and strict policy enforcement."""
+    if settings.cloud:
+        import secrets
+        if not secrets.compare_digest((data.invite_code or "").encode(), os.environ["REGISTRATION_CODE"].encode()):
+            raise HTTPException(403, "A valid demo invite code is required.")
     clean_email = data.email.strip().lower()
     clean_username = data.username.strip()
 

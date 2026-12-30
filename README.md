@@ -1,5 +1,7 @@
 # FinovaX | Local launch and deployment
 
+For the hosted demo follow the [Render, Neon and Vercel guide](DEPLOY.md). The cloud build uses PostgreSQL with pgvector and Gemini embeddings. The local build keeps SQLite, Chroma and MiniLM.
+
 This is an independent rebuild of [Pramodini005/FinovaX](https://github.com/Pramodini005/FinovaX/tree/ad0ad85249d15d34e81bc5881ea88d8111ed9259), based on commit ad0ad85 and the updated project report, particularly sections 4.4, 4.8, 4.9 and 5.14. The original repository and any existing deployment were left untouched. This copy includes application source, test fixtures and a compiled React client. Old patch scripts, database repair utilities, presentations and developer data are excluded.
 
 ## Start on Windows

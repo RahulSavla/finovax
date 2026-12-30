@@ -5,6 +5,7 @@
 !backend/app/
 !backend/app/**
 !backend/requirements.txt
+!backend/requirements-cloud.txt
 !data/
 !data/sample_documents/
 !data/sample_documents/assets/

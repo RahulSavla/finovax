@@ -23,6 +23,7 @@ const schema = z
       .min(8, 'Passphrase must be at least 8 characters')
       .regex(/[A-Za-z]/, 'Passphrase must contain at least one letter')
       .regex(/\d/, 'Passphrase must contain at least one number'),
+    invite_code: z.string().optional(),
     confirm_password: z.string().min(1, 'Please confirm your passphrase'),
   })
   .refine((data) => data.password === data.confirm_password, {
@@ -55,6 +56,7 @@ export function RegisterPage() {
         email: data.email.trim().toLowerCase(),
         username: data.username.trim(),
         password: data.password,
+        invite_code: data.invite_code,
       })
       setAuth(res.access_token, res.user)
       navigate('/dashboard')
@@ -94,6 +96,13 @@ export function RegisterPage() {
           )}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+            {import.meta.env.VITE_API_URL && (
+              <label className="block text-xs font-semibold uppercase tracking-wider text-fv-muted">
+                Demo invite code
+                <input {...register('invite_code')} type="password" autoComplete="off"
+                  className="fv-input mt-1.5" placeholder="Provided by the demo host" />
+              </label>
+            )}
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-fv-muted mb-1.5">Full Name</label>
               <input

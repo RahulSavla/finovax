@@ -1,6 +1,6 @@
 """Run only against an isolated local database. Creates synthetic test accounts."""
 from pathlib import Path
-import secrets, sys, httpx
+import os, secrets, sys, httpx
 base = 'http://127.0.0.1:' + (sys.argv[1] if len(sys.argv)>1 else '8001')
 c = httpx.Client(base_url=base, timeout=240, trust_env=False)
 def req(method,path,**kw):
@@ -12,7 +12,11 @@ def req(method,path,**kw):
 def account():
     name='analyst'+secrets.token_hex(5)
     login=dict(email=name+'@example.com',password='Fin!231a'+secrets.token_hex(6))
-    req('POST','auth/register',json=dict(username=name,**login))
+    payload = dict(username=name, **login)
+    if os.getenv('SMOKE_INVITE'):
+        assert c.post('/api/auth/register', json=payload).status_code == 403
+        payload['invite_code'] = os.environ['SMOKE_INVITE']
+    req('POST','auth/register',json=payload)
     token=req('POST','auth/login',json=login)['access_token']
     c.headers['Authorization']='Bearer '+token
     return token
@@ -42,6 +46,7 @@ assert not req('GET','analytics/historical',params={'entity_name':entity})
 assert c.get('/api/analytics/evidence',params=params).status_code==404
 assert c.get('/api/analytics/export-pdf',params={'entity_name':entity}).status_code==404
 assert not req('GET','documents/')['documents']
+assert not req('POST','chat/query',json={'query':question})['citations']
 c.headers['Authorization']='Bearer '+token
 for decision in ('APPROVED','NEEDS_REVISION','REJECTED'):
     wf=req('POST','workflows/start',json=dict(query='Analyze liquidity, solvency, financial risks and debt covenant compliance',entity_name='Meridian Technologies',period_labels=['FY2024'],document_ids=[doc['id']]))
@@ -49,6 +54,10 @@ for decision in ('APPROVED','NEEDS_REVISION','REJECTED'):
     print('Workflow',id,wf['status'])
     queue=[f for f in req('GET','workflows/approvals') if f['workflow_id']==id]
     assert queue
+    if decision == "APPROVED" and os.getenv("SMOKE_RESTART") == "1":
+        input("Restart the isolated service, then press Enter: ")
+        assert req("POST", "chat/query", json={"query": question, "document_ids": [doc["id"]]})["citations"]
+        assert len([f for f in req("GET","workflows/approvals") if f["workflow_id"] == id]) == len(queue)
     for f in queue:
         path='approvals/'+f['approval_id']+'/action'
         req('POST',path,json=dict(action=decision,reviewer_notes='Local integration check'))

@@ -1,5 +1,6 @@
 """Chat API — conversational query with RAG retrieval and citations."""
 
+import asyncio
 import uuid
 import logging
 
@@ -97,7 +98,7 @@ async def chat_query(
     # 1. Retrieve evidence — pass owner_id so ChromaDB is always filtered by tenant.
     workflow_summary = []
     try:
-        retrieval_result = retrieve_evidence(
+        retrieval_result = await asyncio.to_thread(retrieve_evidence,
             query=context_query,
             owner_id=user_id,
             document_ids=document_ids,
@@ -105,7 +106,7 @@ async def chat_query(
         workflow_summary.append(retrieval_result.workflow_summary)
     except Exception as e:
         logger.error(f"Retrieval failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Evidence retrieval failed: {e}")
+        raise HTTPException(503, "Evidence retrieval unavailable. Check the embedding quota and retry.") from e
 
     citations = retrieval_result.citations
     agents = ["Document Retrieval Agent"]

@@ -4,6 +4,7 @@ Orchestrates the complete pipeline:
 validate → parse → clean → chunk → embed → store in ChromaDB + PostgreSQL.
 """
 
+import asyncio
 import gc
 import uuid
 import logging
@@ -38,7 +39,7 @@ async def save_upload_file(content: bytes, filename: str, document_id: str) -> s
     Returns:
         Path to the saved file.
     """
-    doc_dir = UPLOAD_DIR / document_id
+    doc_dir = UPLOAD_DIR if settings.cloud else UPLOAD_DIR / document_id
     doc_dir.mkdir(parents=True, exist_ok=True)
     file_path = doc_dir / filename
     with open(file_path, "wb") as f:
@@ -307,7 +308,9 @@ async def process_document(
         # 3. Generate embeddings
         logger.info(f"Generating embeddings for {len(all_chunks)} chunks")
         chunk_texts = [c.content for c in all_chunks]
-        embeddings = generate_embeddings(chunk_texts)
+        if settings.cloud and len(chunk_texts) > 200:
+            raise ValueError("Demo limit is 200 chunks. Split the document and retry.")
+        embeddings = await asyncio.to_thread(generate_embeddings, chunk_texts)
 
         # 4. Prepare ChromaDB metadata and IDs
         chromadb_ids = []
@@ -353,14 +356,11 @@ async def process_document(
             )
             db_chunks.append(db_chunk)
 
-        # 5. Store in ChromaDB
-        logger.info(f"Storing {len(chromadb_ids)} chunks in ChromaDB")
-        upsert_chunks(
-            ids=chromadb_ids,
-            embeddings=embeddings,
-            documents=chunk_texts,
-            metadatas=chromadb_metadatas,
-        )
+        if not settings.cloud:
+            upsert_chunks(
+                ids=chromadb_ids, embeddings=embeddings,
+                documents=chunk_texts, metadatas=chromadb_metadatas,
+            )
 
         # 6. Store chunk metadata and financial records in Database
         logger.info(f"Storing {len(db_chunks)} chunk records and {len(financial_records)} financial records in Database")
@@ -370,6 +370,10 @@ async def process_document(
             db.add(record)
         for db_chunk in db_chunks:
             db.add(db_chunk)
+
+        if settings.cloud:
+            from app.database.cloud import store_vectors
+            await store_vectors(db, db_chunks, embeddings)
 
         # Update document status and commit
         document.total_pages = parsed.total_pages
@@ -391,7 +395,10 @@ async def process_document(
             doc = res.scalar_one_or_none()
             if doc:
                 doc.status = DocumentStatus.FAILED
-                doc.error_message = str(e)[:500]
+                doc.error_message = (
+                    "Processing failed. Check the file, demo size limit and Gemini embedding quota."
+                    if settings.cloud else str(e)[:500]
+                )
                 await db.commit()
                 return doc
         except Exception as inner_e:

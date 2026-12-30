@@ -18,6 +18,7 @@ export interface TokenResponse {
 }
 
 export interface UserRegister {
+  invite_code?: string
   email: string
   username: string
   password: string

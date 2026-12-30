@@ -6,7 +6,7 @@ Configures CORS, registers routers, and manages application lifecycle.
 import os
 from pathlib import Path
 import sys
-if sys.platform == "win32":
+if sys.platform == "win32" and os.getenv("FINOVAX_CLOUD", "").lower() != "true":
     import torch  # noqa: F401 — Must precede C-extensions like PyMuPDF on Windows
 import logging
 from contextlib import asynccontextmanager
@@ -34,6 +34,11 @@ async def lifespan(app: FastAPI):
     if os.getenv("FINOVAX_ENV") == "production":
         if settings.debug or len(settings.jwt_secret_key) < 32:
             raise RuntimeError("Set DEBUG=false and supply a private JWT_SECRET_KEY of at least 32 characters.")
+    if settings.cloud:
+        if len(os.getenv("REGISTRATION_CODE", "")) < 16:
+            raise RuntimeError("Set a private REGISTRATION_CODE of at least 16 characters.")
+        if os.getenv("EMBEDDING_PROVIDER") != "google" or settings.google_api_key in ("", "test_key"):
+            raise RuntimeError("Cloud search requires Google embeddings and GOOGLE_API_KEY.")
     # Create database tables
     from sqlalchemy import text
     async with engine.begin() as conn:
@@ -48,10 +53,15 @@ async def lifespan(app: FastAPI):
                 await conn.execute(text(f"ALTER TABLE approvals ADD COLUMN {col_name} {col_sql}"))
     logger.info("Database tables created/verified.")
 
-    yield
-
-    # Cleanup
-    await engine.dispose()
+    try:
+        if settings.cloud:
+            from app.database.cloud import cloud_storage
+            async with cloud_storage(engine):
+                yield
+        else:
+            yield
+    finally:
+        await engine.dispose()
     logger.info("Application shutdown complete.")
 
 

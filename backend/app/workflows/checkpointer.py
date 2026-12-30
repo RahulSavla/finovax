@@ -563,8 +563,11 @@ class SqliteCheckpointSaver(BaseCheckpointSaver[str]):
         return f"{next_v:032}.{next_h:016}"
 
 
-def get_checkpointer(db_path: Optional[str] = None) -> SqliteCheckpointSaver:
-    """Get or create the singleton SQLite checkpoint saver.
+cloud_saver = None
+
+
+def get_checkpointer(db_path: Optional[str] = None) -> BaseCheckpointSaver:
+    """Use the lifespan-managed PostgreSQL saver or the local SQLite saver.
     
     Uses `CHECKPOINT_DB_PATH` from settings/environment, falling back to
     `./finnovax_checkpoints.db`.
@@ -572,6 +575,11 @@ def get_checkpointer(db_path: Optional[str] = None) -> SqliteCheckpointSaver:
     global _checkpointer_instance
     if db_path is not None:
         return SqliteCheckpointSaver(db_path=db_path)
+
+    if settings.cloud:
+        if cloud_saver is None:
+            raise RuntimeError("Cloud checkpoint storage is unavailable")
+        return cloud_saver
 
     with _checkpointer_lock:
         if _checkpointer_instance is None:

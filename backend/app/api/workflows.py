@@ -467,7 +467,7 @@ async def api_start_workflow(
         raise
     except Exception as e:
         logger.error(f"Error starting workflow: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(500, "Workflow failed. Check the service logs.") from e
 
 
 class ApprovalActionPayload(BaseModel):
@@ -833,7 +833,7 @@ async def api_resume_workflow(
         await db.commit()
     except Exception as e:
         logger.error(f"Error resuming workflow {workflow_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to resume workflow: {e}")
+        raise HTTPException(500, "Workflow resume failed. Check the service logs.") from e
 
     return await api_get_workflow(workflow_id=workflow_id, user_id=user_id, db=db)
 

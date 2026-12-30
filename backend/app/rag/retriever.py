@@ -53,7 +53,7 @@ def retrieve_evidence(
     top_k = top_k or settings.rag_top_k
 
     # 1. Generate query embedding
-    logger.info(f"Generating embedding for query: {query[:100]}...")
+    logger.info("Embedding search query")
     query_embedding = generate_single_embedding(query)
 
     # 2. Build metadata filter — always scope to the authenticated owner.
@@ -79,12 +79,14 @@ def retrieve_evidence(
         where_filter = {"owner_id": owner_id}
 
     # 3. Query ChromaDB
-    logger.info(f"Querying ChromaDB for top-{top_k} results (owner={owner_id[:8]}...)")
-    results = query_chunks(
-        query_embedding=query_embedding,
-        n_results=top_k,
-        where=where_filter,
-    )
+    logger.info(f"Searching for top-{top_k} results (owner={owner_id[:8]}...)")
+    if settings.cloud:
+        from app.database.cloud import search
+        results = search(owner_id, document_ids, query_embedding, top_k)
+    else:
+        results = query_chunks(
+            query_embedding=query_embedding, n_results=top_k, where=where_filter
+        )
 
     # 4. Build citations from real results
     citations = []

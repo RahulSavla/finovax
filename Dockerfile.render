@@ -1,0 +1,14 @@
+FROM python:3.11-slim-bookworm
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/srv/backend \
+    FINOVAX_ENV=production FINOVAX_CLOUD=true DEBUG=false UPLOAD_DIR=/tmp/finovax \
+    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MALLOC_ARENA_MAX=2 \
+    EMBEDDING_PROVIDER=google EMBEDDING_MODEL=gemini-embedding-2 MAX_UPLOAD_SIZE_MB=3
+WORKDIR /srv
+COPY backend/requirements-cloud.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt && pip check
+COPY backend/app /srv/backend/app
+COPY data/sample_documents/assets/finovax_report_banner.jpg /srv/data/sample_documents/assets/
+RUN useradd --create-home --uid 10001 finovax
+USER finovax
+EXPOSE 10000
+CMD ["sh","-c","exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000} --workers 1 --no-access-log"]

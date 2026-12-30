@@ -1,0 +1,11 @@
+**
+!backend/
+!backend/requirements-cloud.txt
+!backend/app/
+!backend/app/**
+!data/
+!data/sample_documents/
+!data/sample_documents/assets/
+!data/sample_documents/assets/finovax_report_banner.jpg
+**/__pycache__/
+**/.env*

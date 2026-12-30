@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: finovax-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: REGISTRATION_CODE
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: LLM_PROVIDER
+        value: google
+      - key: LLM_MODEL
+        value: gemini-3.1-flash-lite
+      - key: OPENROUTER_MODEL
+        value: openrouter/free
+      - key: OPENROUTER_FALLBACK
+        value: "true"
+      - key: GEMINI_FALLBACK
+        value: "false"
+      - key: LOG_LEVEL
+        value: WARNING

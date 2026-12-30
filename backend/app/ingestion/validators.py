@@ -64,6 +64,16 @@ def validate_file_content_bytes(content: bytes, extension: str) -> None:
             detail="Empty file uploaded.",
         )
 
+    if settings.cloud and extension in ("docx", "xlsx"):
+        from io import BytesIO
+        from zipfile import ZipFile, BadZipFile
+        try:
+            with ZipFile(BytesIO(content)) as archive:
+                if sum(item.file_size for item in archive.infolist()) > 16 * 1024 * 1024:
+                    raise HTTPException(400, "Expanded Office file exceeds the 16 MB demo limit.")
+        except BadZipFile as exc:
+            raise HTTPException(400, "Invalid Office file.") from exc
+
     # Check magic bytes for formats that have them
     if extension in FILE_SIGNATURES:
         signatures = FILE_SIGNATURES[extension]

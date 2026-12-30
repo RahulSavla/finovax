@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     log_level: str = "INFO"
 
+    cloud: bool = Field(default=False, alias="FINOVAX_CLOUD")
+
     # Database configuration (PostgreSQL)
     postgres_user: str = Field(default="test_user", alias="POSTGRES_USER")
     postgres_password: str = Field(default="test_pass", alias="POSTGRES_PASSWORD")
