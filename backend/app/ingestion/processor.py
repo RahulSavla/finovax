@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.ingestion.parsers import parse_document
+from app.ingestion.cloud_pdf import parse_cloud_pdf, PdfProblem, page_chunks, statement_first
 from app.ingestion.cleaner import clean_text
 from app.ingestion.chunker import chunk_text, chunk_table_rows, Chunk
 from app.rag.embeddings import generate_embeddings
@@ -78,11 +79,14 @@ async def process_document(
         # Update status to processing and commit immediately so lock is released
         document.status = DocumentStatus.PROCESSING
         await db.commit()
-        await db.refresh(document)
 
         # 1. Parse
         logger.info(f"Parsing document {document_id} ({extension})")
-        parsed = parse_document(file_path, extension)
+        if settings.cloud and extension == "pdf":
+            parsed = await asyncio.to_thread(parse_cloud_pdf, file_path)
+        else:
+            parsed = await asyncio.to_thread(parse_document, file_path, extension)
+        layout_rows = parsed.metadata.get("layout_rows", False)
         document.total_pages = parsed.total_pages
         
         # 1.5 Extract structured metadata and financial data
@@ -216,12 +220,19 @@ async def process_document(
 
         elif extension in ("txt", "pdf"):
             try:
-                full_text = "\n".join([page.text for page in parsed.pages if page.text])
+                pages = statement_first(parsed.pages) if layout_rows else parsed.pages
+                if layout_rows:
+                    from app.ingestion.cloud_pdf import statement_records
+                    extracted_records, period_label = await statement_records(
+                        pages, normalizer, document_id, entity_name, period_label
+                    )
+                full_text = "\n".join(page.text for page in pages if page.text)
                 pdf_tables = []
                 for p in parsed.pages:
                     pdf_tables.extend(p.tables)
                 if full_text.strip():
                     extracted_records = await normalizer.extract_from_text(
+                        initial_records=extracted_records,
                         text_content=full_text,
                         document_id=document_id,
                         entity_name=entity_name,
@@ -231,6 +242,9 @@ async def process_document(
             except Exception as e:
                 logger.warning(f"Failed to extract structured data from {extension} {document_id}: {e}")
 
+        # A covenant limit must never be stored as a reported balance.
+        if _re.search(r"policy|covenant", filename_lower):
+            extracted_records = []
         field_names = sorted(list(set(r.field_name for r in extracted_records)))
         logger.info(
             f"{extension.upper()} extraction: {len(extracted_records)} records, "
@@ -262,45 +276,48 @@ async def process_document(
         all_chunks: list[Chunk] = []
         chunk_offset = 0
 
-        for page in parsed.pages:
-            # Clean text
-            cleaned = clean_text(page.text)
+        if layout_rows:
+            all_chunks = await asyncio.to_thread(page_chunks, parsed.pages)
+        else:
+            for page in parsed.pages:
+                # Clean text
+                cleaned = clean_text(page.text)
 
-            # Determine sheet name from the text if it's an Excel file
-            sheet_name = None
-            if extension == "xlsx" and "[Sheet:" in page.text:
-                import re
-                match = re.search(r"\[Sheet:\s*(.+?)\]", page.text)
-                if match:
-                    sheet_name = match.group(1)
+                # Determine sheet name from the text if it's an Excel file
+                sheet_name = None
+                if extension == "xlsx" and "[Sheet:" in page.text:
+                    import re
+                    match = re.search(r"\[Sheet:\s*(.+?)\]", page.text)
+                    if match:
+                        sheet_name = match.group(1)
 
-            # Chunk the text content
-            if cleaned:
-                text_chunks = chunk_text(
-                    cleaned,
-                    page_number=page.page_number,
-                    sheet_name=sheet_name,
-                    source_type=page.source_type,
-                    start_index=chunk_offset,
-                )
-                all_chunks.extend(text_chunks)
-                chunk_offset += len(text_chunks)
+                # Chunk the text content
+                if cleaned:
+                    text_chunks = chunk_text(
+                        cleaned,
+                        page_number=page.page_number,
+                        sheet_name=sheet_name,
+                        source_type=page.source_type,
+                        start_index=chunk_offset,
+                    )
+                    all_chunks.extend(text_chunks)
+                    chunk_offset += len(text_chunks)
 
-            # Chunk tables separately if present
-            for table in page.tables:
-                table_chunks = chunk_table_rows(
-                    table,
-                    page_number=page.page_number,
-                    sheet_name=sheet_name,
-                    start_index=chunk_offset,
-                )
-                all_chunks.extend(table_chunks)
-                chunk_offset += len(table_chunks)
+                # Chunk tables separately if present
+                for table in page.tables:
+                    table_chunks = chunk_table_rows(
+                        table,
+                        page_number=page.page_number,
+                        sheet_name=sheet_name,
+                        start_index=chunk_offset,
+                    )
+                    all_chunks.extend(table_chunks)
+                    chunk_offset += len(table_chunks)
 
         if not all_chunks:
             document.status = DocumentStatus.FAILED
             document.error_message = "No content could be extracted from the document."
-            await db.flush()
+            await db.commit()
             return document
 
         logger.info(f"Generated {len(all_chunks)} chunks for document {document_id}")
@@ -309,7 +326,10 @@ async def process_document(
         logger.info(f"Generating embeddings for {len(all_chunks)} chunks")
         chunk_texts = [c.content for c in all_chunks]
         if settings.cloud and len(chunk_texts) > 200:
-            raise ValueError("Demo limit is 200 chunks. Split the document and retry.")
+            raise PdfProblem("Demo limit is 200 blocks. Split the document and retry.")
+        if settings.cloud and extension == "pdf":
+            document.total_chunks = len(all_chunks)
+            await db.commit()
         embeddings = await asyncio.to_thread(generate_embeddings, chunk_texts)
 
         # 4. Prepare ChromaDB metadata and IDs
@@ -394,8 +414,9 @@ async def process_document(
             res = await db.execute(select(Document).where(Document.id == document_id))
             doc = res.scalar_one_or_none()
             if doc:
+                doc.total_chunks = 0
                 doc.status = DocumentStatus.FAILED
-                doc.error_message = (
+                doc.error_message = str(e) if isinstance(e, PdfProblem) else (
                     "Processing failed. Check the file, demo size limit and Gemini embedding quota."
                     if settings.cloud else str(e)[:500]
                 )

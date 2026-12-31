@@ -457,6 +457,10 @@ async def test_09_failure_simulation_and_rollback_recovery(isolated_checkpoint_d
         "workflow_id": wf_id,
         "user_id": TENANT_A_USER,
         "entity_name": "Test Recovery Corp",
+        "pending_approvals": [
+            {"approval_id": f"appr-{i}", "finding_id": finding["finding_id"], "status": "PENDING"}
+            for i, finding in enumerate(synthetic_findings, 1)
+        ],
         "verified_findings": synthetic_findings,
         "steps_completed": [],
         "status": "awaiting_approval",

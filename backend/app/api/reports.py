@@ -18,6 +18,24 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/reports", tags=["Reports"])
 
 
+async def released(db, workflow):
+    """Do not expose legacy auto-generated reports or trust status alone."""
+    if not workflow or workflow.status != "completed":
+        return False
+    from app.models.approval import Approval
+    from app.workflows.financial_workflow import review_status
+    state = workflow.state_data or {}
+    findings = state.get("verified_findings") or []
+    approvals = state.get("pending_approvals") or []
+    if not state.get("report_html") or review_status(findings, approvals) != "completed":
+        return False
+    saved = (await db.execute(select(Approval).where(Approval.workflow_id == workflow.id))).scalars().all()
+    return (len(saved) == len(approvals)
+            and all(a.status == "APPROVED" and a.reviewer_id and a.decided_at for a in saved)
+            and {(a.id, a.finding_id) for a in saved} ==
+                {(a.get("approval_id"), a.get("finding_id")) for a in approvals})
+
+
 class ReportResponse(BaseModel):
     id: str
     workflow_id: str
@@ -45,6 +63,8 @@ async def api_list_reports(
     
     reports_out = []
     for report, workflow in rows:
+        if not await released(db, workflow):
+            continue
         state_data = workflow.state_data or {}
         entity = state_data.get("entity_name")
         periods = state_data.get("period_labels") or []
@@ -74,7 +94,7 @@ async def api_get_report_html(
     result = await db.execute(select(Workflow).where(Workflow.id == workflow_id, Workflow.user_id == user_id))
     workflow = result.scalar_one_or_none()
     
-    if not workflow or workflow.status != "completed":
+    if not await released(db, workflow):
         raise HTTPException(status_code=404, detail="Workflow not found")
         
     html = workflow.state_data.get("report_html") if workflow.state_data else None
@@ -94,7 +114,7 @@ async def api_download_report(
     result = await db.execute(select(Workflow).where(Workflow.id == workflow_id, Workflow.user_id == user_id))
     workflow = result.scalar_one_or_none()
     
-    if not workflow or workflow.status != "completed":
+    if not await released(db, workflow):
         raise HTTPException(status_code=404, detail="Workflow not found")
         
     html = workflow.state_data.get("report_html") if workflow.state_data else None
@@ -131,7 +151,7 @@ async def api_download_workflow_pdf(
     result = await db.execute(select(Workflow).where(Workflow.id == workflow_id, Workflow.user_id == user_id))
     workflow = result.scalar_one_or_none()
 
-    if not workflow or workflow.status != "completed":
+    if not await released(db, workflow):
         raise HTTPException(status_code=404, detail="Workflow not found")
 
     state = workflow.state_data or {}

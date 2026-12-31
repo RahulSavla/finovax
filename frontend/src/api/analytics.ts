@@ -36,24 +36,6 @@ export async function getHistoricalAnalytics(entityName?: string): Promise<Histo
   return data
 }
 
-export async function downloadExecutivePdf(entityName?: string): Promise<void> {
-  const params = entityName ? { entity_name: entityName } : {}
-  const res = await apiClient.get('/api/analytics/export-pdf', {
-    params,
-    responseType: 'blob',
-  })
-  const blob = new Blob([res.data], { type: 'application/pdf' })
-  const url = window.URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  const cleanName = (entityName || 'Entity').replace(/[^a-zA-Z0-9_-]/g, '_')
-  a.download = `FinovaX_Executive_Dossier_${cleanName}.pdf`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  window.URL.revokeObjectURL(url)
-}
-
 export interface AuditEvidenceResponse {
   entity_name: string
   period: string

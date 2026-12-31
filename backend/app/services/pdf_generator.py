@@ -450,6 +450,7 @@ def generate_workflow_pdf(workflow_dict: Dict[str, Any]) -> bytes:
 
     from html import escape
     state = dict(workflow_dict.get("state_data") or {})
+    notes = {a["finding_id"]: a.get("reviewer_notes") for a in state.get("pending_approvals", [])}
     excluded = {a["finding_id"] for a in state.get("pending_approvals", [])
                 if a.get("status") != "APPROVED"}
     state["findings"] = [f for f in state.get("verified_findings", state.get("findings", []))
@@ -488,7 +489,7 @@ def generate_workflow_pdf(workflow_dict: Dict[str, Any]) -> bytes:
             [
                 Paragraph("METRIC / RATIO", styles["TableHeader"]),
                 Paragraph("CALCULATED VALUE", styles["TableHeader"]),
-                Paragraph("BENCHMARK STANDARD", styles["TableHeader"]),
+                Paragraph("PROJECT SCREEN", styles["TableHeader"]),
                 Paragraph("VERDICT / STATUS", styles["TableHeader"]),
             ]
         ]
@@ -501,24 +502,28 @@ def generate_workflow_pdf(workflow_dict: Dict[str, Any]) -> bytes:
 
         # Project report, section 4.4. A missing input never implies a zero.
         benchmarks = [
-            ("current_ratio", 1.5), ("quick_ratio", 1), ("net_profit_margin", 10),
-            ("gross_profit_margin", 30), ("return_on_assets", 5), ("return_on_equity", 15),
-            ("debt_to_equity", 2), ("interest_coverage", 3), ("asset_turnover", 0.8),
-            ("equity_multiplier", 1),
+            ("current_ratio", 1.5), ("quick_ratio", 1), ("net_profit_margin", None),
+            ("gross_profit_margin", None), ("return_on_assets", None), ("return_on_equity", None),
+            ("debt_to_equity", 2), ("interest_coverage", 3), ("asset_turnover", None),
+            ("equity_multiplier", None),
         ]
         for key, threshold in benchmarks:
             name = key.replace("_", " ").title()
             value = _val(key)
             unit = "%" if key.endswith(("margin", "assets", "equity")) and key != "debt_to_equity" else "x"
             lower = key == "debt_to_equity"
-            bench = ("&lt; " if lower else "&gt; ") + str(threshold) + unit
+            bench = "—" if threshold is None else ("&lt; " if lower else "&gt; ") + str(threshold) + unit
             if value is None:
-                display_val, status, color_hex = "N/A", "No data", "#64748b"
+                item = ratios.get(key) or {}
+                reason = ", ".join(item.get("missing") or []) or item.get("error") or "Not available"
+                display_val, status, color_hex = "N/A", escape(reason.replace("_", " ")), "#64748b"
             else:
-                display_val = f"{value:.2f}{unit}"
-                meets = value < threshold if lower else value > threshold
-                status = "Meets" if meets else "Review"
-                color_hex = "#15803d" if meets else "#b45309"
+                display_val = f"{value:.4f}{unit}"
+                status, color_hex = "Calculated", "#334155"
+                if threshold is not None:
+                    meets = value < threshold if lower else value > threshold
+                    status = "Meets" if meets else "Review"
+                    color_hex = "#15803d" if meets else "#b45309"
             status_para = Paragraph(f"<font color='{color_hex}'><b>{status}</b></font>", styles["TableCell"])
 
             ratio_rows.append(
@@ -549,7 +554,7 @@ def generate_workflow_pdf(workflow_dict: Dict[str, Any]) -> bytes:
     # Findings (Analysis, Risk, Compliance)
     findings = state.get("findings") or []
     if findings:
-        story.append(Paragraph("2. Autonomous Agent Audit Findings", styles["DossierSectionHeader"]))
+        story.append(Paragraph("2. Human-approved findings", styles["DossierSectionHeader"]))
         for f in findings:
             ftype = f.get("finding_type", "Finding").upper()
             claim = f.get("claim_text") or "Audit evaluation recorded."
@@ -559,7 +564,15 @@ def generate_workflow_pdf(workflow_dict: Dict[str, Any]) -> bytes:
             badge_color = "#dc2626" if sev in ("high", "critical") else ("#f59e0b" if ftype == "RISK" else "#10b981")
             header_line = f"<font color='{badge_color}'><b>[{ftype} - {sev.upper()}]</b></font> <b>{escape(str(claim))}</b>"
             story.append(Paragraph(header_line, styles["DossierBodyBold"]))
-            if interp:
+            verification = escape(str(f.get("groundedness_status") or "Not assessed"))
+            story.append(Paragraph("Evidence check — " + verification, styles["DossierBody"]))
+            note = notes.get(f.get("finding_id"))
+            if note:
+                story.append(Paragraph("Reviewer note — " + escape(str(note)), styles["DossierBody"]))
+            decision = (f.get("details") or {}).get("status")
+            if decision:
+                story.append(Paragraph(escape(str(decision)), styles["DossierBody"]))
+            if interp and interp not in claim:
                 story.append(Paragraph(f"<i>Analysis:</i> {escape(str(interp))}", styles["DossierBody"]))
             story.append(Spacer(1, 4))
         story.append(Spacer(1, 10))
@@ -573,8 +586,8 @@ def generate_workflow_pdf(workflow_dict: Dict[str, Any]) -> bytes:
 
     if evidence:
         story.append(Paragraph("3. Grounded Source Evidence & Citations", styles["DossierSectionHeader"]))
-        for i, ev in enumerate(evidence[:5], 1):
-            text = (ev.get("passage_text") or ev.get("text") or "")[:280]
+        for i, ev in enumerate(evidence, 1):
+            text = (ev.get("passage_text") or ev.get("text") or "")[:1800]
             doc_name = ev.get("document_name") or ev.get("source") or "Document Source"
             story.append(Paragraph(f"<b>[{i}] Source: {escape(str(doc_name))}</b>", styles["DossierBodyBold"]))
             story.append(Paragraph(f'"{escape(str(text))}..."', styles["CitationText"]))

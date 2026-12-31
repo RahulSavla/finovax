@@ -3,6 +3,7 @@ import { listDocuments } from '@/api/documents'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Send, Loader2, BookOpen, ChevronDown, ChevronUp, Cpu, User } from 'lucide-react'
 import { sendChatQuery } from '@/api/chat'
+import { ChatAnswer } from '@/components/ChatAnswer'
 import type { Citation } from '@/types/api'
 import { cn } from '@/utils/cn'
 import { extractApiError } from '@/utils/format'
@@ -165,7 +166,11 @@ export function ChatPage() {
                       : 'bg-elevated border border-white/[0.08] text-fv-primary rounded-tl-sm'
                   )}
                 >
-                  <p className="whitespace-pre-wrap">{msg.content}</p>
+                  {msg.role === 'assistant' ? (
+                    <ChatAnswer text={msg.content} />
+                  ) : (
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                  )}
                   
                   {msg.citations && msg.citations.length > 0 && (
                     <div className="mt-4 pt-3 border-t border-white/[0.05]">

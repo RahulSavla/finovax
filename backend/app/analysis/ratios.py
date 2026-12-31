@@ -153,7 +153,7 @@ class FinancialRatioCalculator:
         if gp is None and (rev is None or cogs is None):
             return RatioResult("gross_profit_margin", None,
                                "Gross Profit / Revenue × 100",
-                               missing=["gross_profit", "revenue", "cost_of_goods_sold"],
+                               missing=(["revenue"] if rev is None else []) + (["gross_profit or cost_of_goods_sold"] if cogs is None else []),
                                unit="%")
         if rev is None:
             return RatioResult("gross_profit_margin", None,
@@ -164,7 +164,7 @@ class FinancialRatioCalculator:
         if gp is not None:
             gp_d = Decimal(str(gp))
         else:
-            gp_d = Decimal(str(rev)) - Decimal(str(cogs))
+            gp_d = Decimal(str(rev)) - abs(Decimal(str(cogs)))
 
         if rev_d == 0:
             return RatioResult("gross_profit_margin", None,
@@ -245,7 +245,9 @@ class FinancialRatioCalculator:
 
     def interest_coverage(self, data: dict) -> RatioResult:
         """Operating Profit (EBIT) / Interest Expense"""
-        ebit = data.get("operating_profit") or data.get("ebit")
+        ebit = data.get("operating_profit")
+        if ebit is None:
+            ebit = data.get("ebit")
         interest = data.get("interest_expense")
 
         missing = []
@@ -258,7 +260,7 @@ class FinancialRatioCalculator:
                                "EBIT / Interest Expense", missing=missing)
 
         ebit_d = Decimal(str(ebit))
-        int_d = Decimal(str(interest))
+        int_d = abs(Decimal(str(interest)))
 
         if int_d == 0:
             return RatioResult("interest_coverage", None,
@@ -382,7 +384,7 @@ class YoYTrendAnalyzer:
                 current_label: float(cur_d) if cur_d is not None else None,
                 prior_label: float(pri_d) if pri_d is not None else None,
                 "change": float(change) if change is not None else None,
-                "change_pct": float(change_pct.quantize(Decimal("0.01")))
+                "change_pct": float(change_pct.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
                               if change_pct is not None else None,
                 "direction": direction,
             }

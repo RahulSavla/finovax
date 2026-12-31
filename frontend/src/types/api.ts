@@ -175,6 +175,7 @@ export interface WorkflowResponse {
   entity_name?: string | null
   steps_completed: string[]
   report_html: string | null
+  report_ready: boolean
   state_data?: Record<string, any> | null
   created_at?: string | null
   findings: WorkflowFinding[]

@@ -188,80 +188,15 @@ def _generate_svg_dupont_flow(title, nm, at, em, roe, width=640, height=190):
     return "\n".join(L)
 
 
-def _generate_svg_risk_heatmap(title, findings, width=580, height=270):
-    """Generate institutional 3x3 Risk & Compliance Severity Matrix Heatmap."""
-    rf = [f for f in findings if f.get("finding_type") in ("risk", "compliance")]
-    if not rf:
+def _review_summary(findings):
+    """Severity and likelihood are independent. Only severity is measured here."""
+    from collections import Counter
+    counts = Counter(f.get("severity", "unrated") for f in findings
+                     if f.get("finding_type") in {"risk", "compliance"})
+    if not counts:
         return ""
-        
-    counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
-    for f in rf:
-        s = (f.get("severity") or "low").lower()
-        counts[s] = counts.get(s, 0) + 1
-
-    L = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-label="{_esc(title)}">',
-        "<defs><style>",
-        ".ht{font:bold 14px sans-serif;fill:#0f172a}",
-        ".hlbl{font:bold 11px sans-serif;fill:#475569}",
-        ".haxis{font:bold 11px sans-serif;fill:#64748b;text-transform:uppercase}",
-        ".hcell-lbl{font:bold 11px sans-serif;fill:#334155}",
-        ".hcount{font:bold 18px sans-serif;fill:#0f172a}",
-        "</style></defs>",
-        f'<text x="{width//2}" y="24" text-anchor="middle" class="ht">{_esc(title)}</text>'
-    ]
-
-    ox, oy = 90, 45
-    cw, ch = 145, 55
-
-    # 3 rows (Impact: High, Medium, Low), 3 columns (Likelihood: Low, Medium, High)
-    grid_colors = [
-        ["#fed7aa", "#fca5a5", "#ef4444"], # High Impact
-        ["#fef08a", "#fdba74", "#f87171"], # Medium Impact
-        ["#dcfce7", "#bbf7d0", "#fef08a"]  # Low Impact
-    ]
-
-    row_labels = ["High / Crit", "Medium", "Low"]
-    col_labels = ["Low Likelihood", "Medium", "High Likelihood"]
-
-    for r in range(3):
-        for c in range(3):
-            x = ox + c * cw
-            y = oy + r * ch
-            fill = grid_colors[r][c]
-            opacity = "0.75"
-            L.append(f'<rect x="{x}" y="{y}" width="{cw-4}" height="{ch-4}" fill="{fill}" fill-opacity="{opacity}" rx="5" stroke="#ffffff" stroke-width="1.5"/>')
-
-    # Y-axis labels
-    for r in range(3):
-        y = oy + r * ch + ch // 2 + 4
-        L.append(f'<text x="{ox - 10}" y="{y}" text-anchor="end" class="hlbl">{row_labels[r]}</text>')
-
-    # X-axis labels
-    for c in range(3):
-        x = ox + c * cw + cw // 2
-        L.append(f'<text x="{x}" y="{oy + 3 * ch + 18}" text-anchor="middle" class="hlbl">{col_labels[c]}</text>')
-
-    # Axis titles
-    L.append(f'<text x="22" y="{oy + 1.5 * ch}" text-anchor="middle" transform="rotate(-90, 22, {oy + 1.5 * ch})" class="haxis">Impact / Severity</text>')
-    L.append(f'<text x="{ox + 1.5 * cw}" y="{height - 8}" text-anchor="middle" class="haxis">Estimated Probability / Likelihood</text>')
-
-    # Plot findings count chips
-    if counts["critical"] + counts["high"] > 0:
-        L.append(f'<circle cx="{ox + 2*cw + cw//2}" cy="{oy + ch//2}" r="15" fill="#dc2626" stroke="#ffffff" stroke-width="2"/>')
-        L.append(f'<text x="{ox + 2*cw + cw//2}" y="{oy + ch//2 + 5}" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="bold">{counts["critical"] + counts["high"]}</text>')
-        L.append(f'<text x="{ox + 2*cw + cw//2}" y="{oy + ch//2 + 25}" text-anchor="middle" fill="#991b1b" font-size="9" font-weight="bold">Elevated Risks</text>')
-
-    if counts["medium"] > 0:
-        L.append(f'<circle cx="{ox + 1*cw + cw//2}" cy="{oy + ch + ch//2}" r="13" fill="#ea580c" stroke="#ffffff" stroke-width="2"/>')
-        L.append(f'<text x="{ox + 1*cw + cw//2}" y="{oy + ch + ch//2 + 4}" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="bold">{counts["medium"]}</text>')
-
-    if counts["low"] > 0:
-        L.append(f'<circle cx="{ox + cw//2}" cy="{oy + 2*ch + ch//2}" r="13" fill="#16a34a" stroke="#ffffff" stroke-width="2"/>')
-        L.append(f'<text x="{ox + cw//2}" y="{oy + 2*ch + ch//2 + 4}" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="bold">{counts["low"]}</text>')
-
-    L.append('</svg>')
-    return "\n".join(L)
+    labels = " · ".join(f"{_esc(k.title())} {v}" for k, v in sorted(counts.items()))
+    return f"<div class='section'><h2>Risk and compliance findings by severity</h2><p>{labels}</p></div>"
 
 
 _CSS="""<style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:'Segoe UI',Arial,sans-serif;background:#f8fafc;color:#1e293b}.report{max-width:900px;margin:32px auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 4px 32px rgba(0,0,0,.10)}.report-banner{width:100%;display:block;overflow:hidden;border-radius:12px 12px 0 0}.report-banner svg{width:100%;height:auto;display:block}.report-banner img{width:100%;display:block}.banner-fallback{background:linear-gradient(135deg,#0f172a,#1e3a5f,#1d4ed8);padding:36px 40px;color:#fff}.banner-fallback h1{font-size:26px;letter-spacing:2px;text-transform:uppercase}.banner-fallback p{font-size:13px;color:#93c5fd;margin-top:6px}.report-body{padding:36px 40px}.meta-row{display:flex;gap:14px;flex-wrap:wrap;background:#f1f5f9;border-radius:8px;padding:14px 20px;margin-bottom:28px}.meta-item{font-size:11px;color:#64748b}.meta-item strong{display:block;font-size:13px;color:#0f172a;margin-bottom:2px}.section{margin-bottom:32px}.section h2{font-size:15px;font-weight:700;color:#1d4ed8;border-bottom:2px solid #e0e7ff;padding-bottom:8px;margin-bottom:16px;text-transform:uppercase;letter-spacing:.05em}.section p{font-size:14px;color:#334155;line-height:1.7;margin-bottom:10px}.section ul{margin-left:20px;margin-bottom:10px}.section li{font-size:14px;color:#334155;line-height:1.8}.metrics-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;margin-bottom:16px}.metric-card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px;text-align:center}.metric-card .label{font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:.06em}.metric-card .value{font-size:22px;font-weight:700;color:#1d4ed8;margin:6px 0 4px}.metric-card .sub{font-size:11px;color:#94a3b8}.ratio-table{width:100%;border-collapse:collapse;font-size:13px}.ratio-table th{background:#1d4ed8;color:#fff;text-align:left;padding:10px 14px;font-weight:600;font-size:12px;letter-spacing:.04em}.ratio-table td{padding:9px 14px;border-bottom:1px solid #f1f5f9}.ratio-table tr:nth-child(even) td{background:#f8fafc}.r-ok{color:#15803d;font-weight:700}.r-warn{color:#b45309;font-weight:700}.r-na{color:#94a3b8}.finding-card{border-left:4px solid #6366f1;background:#f8fafc;border-radius:0 8px 8px 0;padding:14px 18px;margin-bottom:12px}.finding-card.risk{border-left-color:#f59e0b}.finding-card.compliance{border-left-color:#10b981}.finding-card.high{border-left-color:#dc2626}.finding-card h4{font-size:13px;font-weight:700;color:#1e293b;margin-bottom:4px}.finding-card p{font-size:13px;color:#475569;line-height:1.6}.badge{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.06em;padding:2px 8px;border-radius:999px;text-transform:uppercase;margin-bottom:6px}.b-analysis{background:#e0e7ff;color:#3730a3}.b-risk{background:#fef3c7;color:#92400e}.b-compliance{background:#dcfce7;color:#166534}.chart-box{background:#fafbff;border:1px solid #e0e7ff;border-radius:10px;padding:16px;margin-bottom:20px;overflow-x:auto}.chart-box svg{display:block;max-width:100%}.miss-tag{display:inline-block;background:#fef2f2;color:#991b1b;border:1px solid #fca5a5;border-radius:6px;font-size:11px;padding:2px 8px;margin:3px}.comp-ok{color:#15803d;font-size:12px;margin-bottom:4px}.comp-miss{color:#b91c1c;font-size:12px;margin-bottom:4px}.warn-box{background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:13px;color:#92400e}.warn-box strong{color:#78350f}.ev-block{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px;font-size:12px;color:#475569;margin-bottom:10px;line-height:1.6}.ev-block cite{color:#6366f1;font-style:normal;font-weight:600}.footer{background:#0f172a;color:#94a3b8;text-align:center;padding:18px;font-size:11px}@media print{@page{margin:12mm 15mm;size:auto}body{background:#fff!important;color:#1e293b!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}.report{max-width:100%!important;margin:0!important;box-shadow:none!important;border-radius:0!important}.section,.metric-card,.finding-card,.chart-box,.ratio-table,tr{break-inside:avoid!important;page-break-inside:avoid!important}}</style>"""
@@ -350,7 +285,7 @@ class ReportGenerationAgent:
                self._key_metrics(ratios),self._ratio_table(ratios),self._changes(af),
                self._charts(ratios, findings),self._completeness_section(completeness),
                self._interp_section(interp),self._risk_section(rf),
-               self._compliance_section(cf),self._evidence_section(evidence),
+               self._compliance_section(cf),self._review_notes(findings),self._evidence_section(evidence),
                self._conclusion(entity_name, period_label, ratios),
                "</div>",
                f"<div class='footer'>FINOVAX Financial Intelligence Platform &bull; {_esc(entity_name)} &bull; {_esc(period_label)} &bull; {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>",
@@ -392,13 +327,13 @@ class ReportGenerationAgent:
                                   ("current_ratio","Current Ratio","x"),("debt_to_equity","Debt-to-Equity","x"),("return_on_equity","Return on Equity","%")]:
             r=ratios.get(name)
             if isinstance(r,dict) and r.get("value") is not None:
-                rv=r.get("value_rounded",r["value"]); bullets.append(f"<li>{_esc(label)}: <strong>{rv:.2f}{_esc(unit)}</strong></li>")
+                rv=r["value"]; bullets.append(f"<li>{_esc(label)}: <strong>{rv:.2f}{_esc(unit)}</strong></li>")
         hr=[f for f in rf if f.get("severity") in ("high","critical")]
         if hr: bullets.append(f"<li><strong>{len(hr)}</strong> high-severity risk finding(s) flagged</li>")
         bh=f"<ul>{''.join(bullets)}</ul>" if bullets else ""
         return (f"<div class='section'><h2>Executive Summary</h2>"
                 f"<p>Automated financial intelligence analysis for <strong>{_esc(entity_name)}</strong> ({_esc(period_label)}). "
-                "All ratios computed deterministically from extracted source data. LLM provides interpretation only.</p>"
+                "Ratios use the selected source amounts. Charts requiring unavailable inputs are omitted.</p>"
                 f"{bh}</div>")
 
     def _key_metrics(self,ratios):
@@ -412,8 +347,8 @@ class ReportGenerationAgent:
             r=ratios.get(field)
             if not isinstance(r,dict): continue
             val=r.get("value")
-            if val is None: display="N/A"; sub=", ".join(r.get("missing") or [r.get("error","?")[:40]])
-            else: rv=r.get("value_rounded",val); display=f"{rv:.2f}{unit}"; sub=(r.get("formula",""))[:60]
+            if val is None: display="N/A"; sub=", ".join(r.get("missing") or [(r.get("error") or "Unavailable")[:60]]).replace("_", " ")
+            else: rv=val; display=f"{rv:.2f}{unit}"; sub=(r.get("formula",""))[:60]
             cards.append(f"<div class='metric-card'><div class='label'>{_esc(label)}</div><div class='value'>{_esc(display)}</div><div class='sub'>{_esc(sub)}</div></div>")
         if not cards: return ""
         return f"<div class='section'><h2>Key Financial Metrics</h2><div class='metrics-grid'>{''.join(cards)}</div></div>"
@@ -426,7 +361,7 @@ class ReportGenerationAgent:
                     continue
                 pct = item.get("change_pct")
                 label = _esc(key.replace("_", " ").title())
-                delta = f"{pct:+.2f}%" if pct is not None else "N/A"
+                delta = f"{pct:+.2f}%" if pct is not None else "N/A (no valid prior base)"
                 rows.append(f"<tr><td>{label}</td><td>{item['change']:+,.2f}</td><td>{delta}</td></tr>")
         if not rows:
             return ""
@@ -443,7 +378,7 @@ class ReportGenerationAgent:
             missing=r.get("missing") or []; error=r.get("error","")
             if val is not None: rv=r.get("value_rounded",val); result=f"<span class='r-ok'>{rv:.4f} {unit}</span>"; status="CALCULATED"
             elif missing: result=f"<span class='r-na'>N/A - missing: {_esc(', '.join(missing))}</span>"; status="MISSING DATA"
-            elif error: result=f"<span class='r-warn'>Error: {_esc(error)}</span>"; status="ERROR"
+            elif error: result=f"<span class='r-warn'>N/A — {_esc(error)}</span>"; status="ERROR"
             else: result="<span class='r-na'>N/A</span>"; status="N/A"
             readable=name.replace("_"," ").title()
             rows.append(f"<tr><td>{_esc(readable)}</td><td>{formula}</td><td>{result}</td><td>{_esc(status)}</td></tr>")
@@ -466,53 +401,37 @@ class ReportGenerationAgent:
         if nm_val is not None:
             score = max(10, min(100, float(nm_val) * 4))
             radar_axes.append(("Profitability", score, f"{float(nm_val):.1f}%"))
-        else:
-            radar_axes.append(("Profitability", 60.0, "60.0%"))
 
         if de_val is not None:
             # lower debt to equity is safer -> higher score
             score = max(10, min(100, 100 - float(de_val) * 22))
             radar_axes.append(("Leverage Safety", score, f"{float(de_val):.2f}x D/E"))
-        else:
-            radar_axes.append(("Leverage Safety", 70.0, "1.0x D/E"))
 
         if cr_val is not None:
             score = max(10, min(100, float(cr_val) * 40))
             radar_axes.append(("Liquidity", score, f"{float(cr_val):.2f}x CR"))
-        else:
-            radar_axes.append(("Liquidity", 65.0, "1.5x CR"))
 
         if at_val is not None:
             score = max(10, min(100, float(at_val) * 60))
             radar_axes.append(("Asset Turnover", score, f"{float(at_val):.2f}x"))
-        else:
-            radar_axes.append(("Asset Turnover", 55.0, "0.9x"))
 
         if gm_val is not None:
             score = max(10, min(100, float(gm_val) * 1.5))
             radar_axes.append(("Gross Strength", score, f"{float(gm_val):.1f}%"))
-        else:
-            radar_axes.append(("Gross Strength", 75.0, "50.0%"))
 
         if roe_val is not None:
             score = max(10, min(100, float(roe_val) * 3))
             radar_axes.append(("ROE Efficiency", score, f"{float(roe_val):.1f}%"))
-        else:
-            radar_axes.append(("ROE Efficiency", 70.0, "20.0%"))
 
-        if len(radar_axes) >= 4:
+        if len(radar_axes) == 6:
             svg_radar = _generate_svg_radar_chart("Institutional Financial Health Hexagon (Multivariate Radar)", radar_axes)
-            secs.append(f"<div class='section'><h2>Financial Resilience &amp; Solvency Hexagon</h2><div class='chart-box'>{svg_radar}</div></div>")
+            secs.append(f"<div class='section'><h2>Financial Resilience &amp; Solvency Hexagon</h2><p>Illustrative scale, clamped to 10–100. Net margin (%) × 4, 100 − debt/equity × 22, current ratio × 40, turnover × 60, gross margin (%) × 1.5 and ROE (%) × 3. The labels show actual ratios.</p><div class='chart-box'>{svg_radar}</div></div>")
 
         # 2. Advanced DuPont 3-Stage Model Decomposition
-        nm = float(nm_val) if nm_val is not None else 14.1
-        at = float(at_val) if at_val is not None else 0.91
-        de = float(de_val) if de_val is not None else 0.39
-        # Assets / Equity = 1 + Debt/Equity (approx) or derived
-        em = 1.0 + de if de >= 0 else 1.5
-        roe = float(roe_val) if roe_val is not None else (nm * at * em)
-        svg_dupont = _generate_svg_dupont_flow("DuPont 3-Stage Model (Return on Equity Decomposition)", nm, at, em, roe)
-        secs.append(f"<div class='section'><h2>DuPont 3-Stage ROE Model (Shareholder Value Engine)</h2><div class='chart-box'>{svg_dupont}</div></div>")
+        em_val = ratios.get("equity_multiplier", {}).get("value")
+        if all(v is not None for v in (nm_val, at_val, em_val, roe_val)):
+            svg = _generate_svg_dupont_flow("DuPont analysis", nm_val, at_val, em_val, roe_val)
+            secs.append(f"<div class='section'><h2>DuPont return on equity</h2><div class='chart-box'>{svg}</div></div>")
 
         # 3. Bar Charts: Profitability Ratios
         PROFIT = ["gross_profit_margin", "net_profit_margin", "return_on_assets", "return_on_equity"]
@@ -524,7 +443,7 @@ class ReportGenerationAgent:
                 pv.append(float(r["value"]))
         if pl:
             svg = _generate_svg_bar_chart("Profitability Ratios (%)", pl, pv, colors=["#6366f1", "#818cf8", "#34d399", "#4f46e5"], unit_prefix="", unit_suffix="%")
-            secs.append(f"<div class='section'><h2>Financial Trends — Profitability Profile</h2><div class='chart-box'>{svg}</div></div>")
+            secs.append(f"<div class='section'><h2>Profitability profile</h2><div class='chart-box'>{svg}</div></div>")
 
         # 4. Bar Charts: Liquidity and Solvency
         SOLV = ["current_ratio", "quick_ratio", "debt_to_equity", "asset_turnover", "interest_coverage"]
@@ -535,21 +454,8 @@ class ReportGenerationAgent:
                 sl.append(n.replace("_", " ").title())
                 sv.append(float(r["value"]))
         if sl:
-            svg2 = _generate_svg_bar_chart("Liquidity &amp; Solvency Multipliers", sl, sv, colors=["#fb923c", "#fbbf24", "#f472b6", "#38bdf8", "#a78bfa"], unit_prefix="")
+            svg2 = _generate_svg_bar_chart("Liquidity and solvency multiples", sl, sv, colors=["#fb923c", "#fbbf24", "#f472b6", "#38bdf8", "#a78bfa"], unit_prefix="")
             secs.append(f"<div class='section'><h2>Balance Sheet Solvency &amp; Liquidity</h2><div class='chart-box'>{svg2}</div></div>")
-
-        # 5. Ratio Overview Gauges
-        gd = {n: float(r["value"]) for n, r in ratios.items() if isinstance(r, dict) and r.get("value") is not None}
-        if len(gd) >= 2:
-            gh = max(240, 60 + len(gd) * 36)
-            svg3 = _generate_svg_ratio_gauge("All Computed Financial Ratios", gd, height=gh)
-            secs.append(f"<div class='section'><h2>Canonical Ratio Overview</h2><div class='chart-box'>{svg3}</div></div>")
-
-        # 6. Institutional Risk & Compliance 3x3 Heatmap Matrix
-        if findings:
-            svg_hm = _generate_svg_risk_heatmap("Institutional Risk &amp; Regulatory Compliance Matrix (3×3 Heatmap)", findings)
-            if svg_hm:
-                secs.append(f"<div class='section'><h2>Risk &amp; Governance Matrix</h2><div class='chart-box'>{svg_hm}</div></div>")
 
         return "\n".join(secs)
 
@@ -567,7 +473,7 @@ class ReportGenerationAgent:
 
     def _interp_section(self,interp):
         if not interp: return ""
-        return f"<div class='section'><h2>LLM Interpretation</h2><p>{_esc(interp)}</p></div>"
+        return f"<div class='section'><h2>Financial interpretation</h2><p>{_esc(interp)}</p></div>"
 
     def _risk_section(self,rf):
         if not rf:
@@ -585,7 +491,7 @@ class ReportGenerationAgent:
 
     def _compliance_section(self,cf):
         if not cf:
-            return "<div class='section'><h2>Compliance Assessment</h2><p>No compliance violations identified.</p></div>"
+            return "<div class='section'><h2>Compliance Assessment</h2><p>No compliance findings recorded. Check the applicable policy and evidence before drawing a conclusion.</p></div>"
         cards=[]
         for f in cf:
             sev=(f.get("severity") or "info").lower(); status=(f.get("details") or {}).get("status","")
@@ -594,21 +500,34 @@ class ReportGenerationAgent:
             cards.append(f"<div class='finding-card compliance'>{badge}<h4>{claim}{stxt}</h4></div>")
         return f"<div class='section'><h2>Compliance Assessment</h2>{''.join(cards)}</div>"
 
+    def _review_notes(self, findings):
+        entries = []
+        for f in findings:
+            if "reviewer_notes" not in f:
+                continue
+            note = _esc(f.get("reviewer_notes") or "")
+            claim = _esc(f.get("claim_text", "")[:110])
+            status = _esc(f.get("groundedness_status") or "Not assessed")
+            entries.append(f"<li>{claim} — Approved. Evidence status {status}. {note}</li>")
+        if not entries:
+            return ""
+        return "<div class='section'><h2>Human review</h2><ol>" + "".join(entries) + "</ol></div>"
+
     def _evidence_section(self,evidence):
         if not evidence: return ""
         items=[]
-        for i,ev in enumerate(evidence[:6],1):
-            text=_esc(str(ev.get("passage_text",ev.get("text","")))[:350])
+        for i,ev in enumerate(evidence,1):
+            text=_esc(str(ev.get("passage_text",ev.get("text",""))))
             source=_esc(ev.get("document_name",ev.get("source","Source")))
             score=ev.get("retrieval_score"); stxt=f" (similarity: {float(score):.2f})" if score is not None else ""
-            items.append(f"<div class='ev-block'><cite>[{i}] {source}{stxt}</cite><br/>\"{text}...\"</div>")
+            items.append(f"<div class='ev-block'><cite>[{i}] {source}{stxt}</cite><br/>\"{text}\"</div>")
         return (f"<div class='section'><h2>Grounded Evidence and Citations</h2>"+"".join(items)+
-                "<p>All findings cross-referenced against retrieved source passages.</p></div>")
+                "<p>Similarity measures retrieval relevance. It does not certify a finding.</p></div>")
 
     def _conclusion(self,entity_name,period_label,ratios):
         valid=sum(1 for r in ratios.values() if isinstance(r,dict) and r.get("value") is not None)
         return (f"<div class='section'><h2>Conclusion</h2>"
                 f"<p>FINOVAX successfully processed source documents for <strong>{_esc(entity_name)}</strong> ({_esc(period_label)}). "
                 f"<strong>{valid}</strong> financial ratio(s) computed deterministically. "
-                "All figures originate from verified extracted data.</p>"
+                "Missing inputs and undefined calculations are shown as N/A.</p>"
                 "<p>This report should be reviewed alongside original source documents and professional advice.</p></div>")

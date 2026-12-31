@@ -76,6 +76,8 @@ class WorkflowState(TypedDict, total=False):
     period_labels: list[str]       # ["FY2024", "FY2023"]
 
     # Evidence from retrieval
+    evidence_ids: list[str]
+    statement_sources: list[EvidenceChunk]
     retrieved_evidence: list[EvidenceChunk]
 
     # Extracted financial data (from M2 extraction layer)

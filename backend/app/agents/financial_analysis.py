@@ -90,6 +90,7 @@ class FinancialAnalysisAgent:
         """
         # --- Step 1: Build data dict from extraction records ---
         current_data = self._records_to_dict(records_current)
+        self.current_values = current_data
         prior_data = self._records_to_dict(records_prior) if records_prior else None
 
         # --- Step 2: Deterministic ratio calculations ---
@@ -149,8 +150,9 @@ class FinancialAnalysisAgent:
         Strategy:
         1. Group records by document_id to identify the primary financial statement.
         2. Prioritize records from the primary document to maintain internal scale consistency.
-        3. Fill in any missing fields from secondary documents, aligning scale if multipliers differ.
+        3. Fill in any missing fields from secondary documents, using amounts normalized during ingestion.
         """
+        self.source_records = {}
         if not records:
             return {}
 
@@ -195,15 +197,7 @@ class FinancialAnalysisAgent:
         primary_recs = doc_records.get(best_doc_id, [])
         other_recs = [r for d_id, recs in doc_records.items() if d_id != best_doc_id for r in recs]
 
-        # Determine primary unit multiplier if any
-        from app.extraction.value_parser import UNIT_MULTIPLIERS
-        primary_multiplier = None
-        for r in primary_recs:
-            u = str(_get(r, "unit", "") or "").lower().strip()
-            if u in UNIT_MULTIPLIERS:
-                primary_multiplier = UNIT_MULTIPLIERS[u]
-                break
-
+        # Parsing already applied the statement multiplier exactly once.
         data: dict[str, Decimal] = {}
         scores: dict[str, float] = {}
 
@@ -221,8 +215,9 @@ class FinancialAnalysisAgent:
             if field not in data or score > scores.get(field, 0):
                 data[field] = val
                 scores[field] = score
+                self.source_records[field] = rec
 
-        # Next fill in any missing fields from secondary documents with scale alignment
+        # Next fill in any missing fields from secondary documents (already normalized)
         for rec in other_recs:
             field = _get(rec, "field_name")
             val_raw = _get(rec, "value")
@@ -233,20 +228,18 @@ class FinancialAnalysisAgent:
             method = _get(rec, "extraction_method", "unknown") or "unknown"
             score = method_priority.get(method, 0) + conf
 
-            sec_unit = str(_get(rec, "unit", "") or "").lower().strip()
-            sec_multiplier = UNIT_MULTIPLIERS.get(sec_unit)
-
-            # Scale secondary record if primary was scaled with a unit multiplier
-            if primary_multiplier and not sec_multiplier and field in KEY_FIELDS:
-                val = val * primary_multiplier
-
             if field not in data:
                 data[field] = val
                 scores[field] = score
+                self.source_records[field] = rec
             elif score > scores[field]:
                 data[field] = val
                 scores[field] = score
+                self.source_records[field] = rec
 
+        for field in ("interest_expense", "capital_expenditure", "cost_of_goods_sold", "operating_expenses"):
+            if field in data:
+                data[field] = abs(data[field])
         return data
 
     def _check_completeness(self, data: dict) -> dict[str, bool]:
@@ -315,27 +308,35 @@ Evidence:
 Interpretation:"""
 
         try:
-            return await self.llm_service.generate_text(prompt)
+            if hasattr(self.llm_service, "generate_text"):
+                answer = await self.llm_service.generate_text(prompt)
+            else:
+                answer = (await self.llm_service.ainvoke(prompt)).content
+            if isinstance(answer, list):
+                answer = "\n".join(
+                    part if isinstance(part, str) else part["text"]
+                    for part in answer
+                    if isinstance(part, str) or (isinstance(part, dict)
+                        and part.get("type", "text") == "text" and not part.get("thought")
+                        and isinstance(part.get("text"), str))
+                )
+            if isinstance(answer, str) and answer.strip():
+                return answer.strip()
+            return self._fallback_interpretation(entity_name, period_label, ratio_dicts)
         except Exception as exc:
-            logger.error("LLM interpretation failed: %s", exc)
+            logger.info("Using local ratio summary (%s)", type(exc).__name__)
             return self._fallback_interpretation(entity_name, period_label, ratio_dicts)
 
     def _fallback_interpretation(
         self, entity_name: str, period_label: str, ratio_dicts: dict
     ) -> str:
         """Plain-text fallback when LLM is unavailable."""
-        valid = [
-            f"{name.replace('_', ' ').title()}: {r['value_rounded']}"
-            for name, r in ratio_dicts.items()
-            if r.get("value") is not None
-        ]
-        if not valid:
-            return (
-                f"Financial ratio calculation for {entity_name} ({period_label}) "
-                "could not be completed due to insufficient data."
-            )
-        ratio_summary = "; ".join(valid)
-        return (
-            f"Deterministic financial ratios for {entity_name} ({period_label}): "
-            f"{ratio_summary}. LLM interpretation unavailable."
-        )
+        lines = []
+        for key, item in ratio_dicts.items():
+            if item.get("value") is None:
+                continue
+            suffix = "%" if item.get("unit") == "%" else "x"
+            lines.append(f"{key.replace('_', ' ').title()} {item['value_rounded']:.2f}{suffix}")
+        if not lines:
+            return f"Insufficient data to calculate ratios for {entity_name} ({period_label})."
+        return f"Calculated summary for {entity_name} ({period_label}, local). " + ", ".join(lines) + "."

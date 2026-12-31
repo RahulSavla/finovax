@@ -4,6 +4,9 @@
 .venv/
 node_modules/
 dist/
+# The local launcher serves the checked-in production bundle.
+!frontend/dist/
+!frontend/dist/**
 *.tsbuildinfo
 frontend/vite.config.d.ts
 __pycache__/

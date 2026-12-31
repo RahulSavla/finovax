@@ -4,6 +4,8 @@ Evaluates evidence against policies to generate compliance findings.
 """
 
 import logging
+import re
+from decimal import Decimal
 from typing import List, Optional
 from pydantic import BaseModel, Field
 import uuid
@@ -49,118 +51,119 @@ class ComplianceAgent:
 
         agent_findings: List[AgentFinding] = []
 
-        # 1. Deterministic check for mandatory financial fields
-        mandatory = ["revenue", "net_income", "total_assets", "total_equity"]
-        missing = [f for f in mandatory if f not in raw_data_dict]
-        if missing:
+        # A missing value is a document coverage problem, never proof of a breach.
+        def record(claim, reference, status="INSUFFICIENT_EVIDENCE", severity="medium"):
             agent_findings.append({
-                "finding_id": str(uuid.uuid4()),
-                "agent_name": "compliance_check",
-                "finding_type": "compliance",
-                "severity": "high",
-                "claim_text": f"Missing mandatory financial fields: {', '.join(missing)}",
-                "details": {"missing_fields": missing, "status": "NON_COMPLIANT"},
-                "supporting_evidence": [],
-                "requires_human_review": True,
-                "review_reason": "Data completeness violation.",
-                "confidence": 1.0,
+                "finding_id": str(uuid.uuid4()), "agent_name": "compliance_check",
+                "finding_type": "compliance", "severity": severity, "claim_text": claim,
+                "details": {"status": status, "policy_reference": reference},
+                "supporting_evidence": evidence, "requires_human_review": True,
+                "review_reason": "Verify the source amounts, policy scope and any approvals.",
+                "confidence": 0.8,
             })
 
-        # 2. Deterministic Covenant Checks (Section 12)
-        # 2a. Current Ratio >= 1.50x
-        if ratios and "current_ratio" in ratios:
-            cr_val = ratios["current_ratio"].get("value")
-            if cr_val is not None:
-                cr_f = float(cr_val)
-                if cr_f < 1.50:
-                    agent_findings.append({
-                        "finding_id": str(uuid.uuid4()),
-                        "agent_name": "compliance_check",
-                        "finding_type": "compliance",
-                        "severity": "high",
-                        "claim_text": f"Current ratio of {cr_f:.2f}x is below the required liquidity policy threshold of 1.50x.",
-                        "details": {"status": "NON_COMPLIANT", "current_value": f"{cr_f:.2f}x", "threshold": ">= 1.50x", "policy_reference": "Liquidity Policy §1.1"},
-                        "supporting_evidence": evidence,
-                        "requires_human_review": True,
-                        "review_reason": "Liquidity covenant violation: Current Ratio below threshold.",
-                        "confidence": 1.0,
-                    })
+        missing = [key for key in ("revenue", "net_income", "total_assets", "total_equity")
+                   if raw_data_dict.get(key) is None]
+        if missing:
+            record("Missing financial inputs for this review: " + ", ".join(missing),
+                   "Data completeness")
+        policies = [e for e in evidence if e.get("source_kind") == "policy"
+                    or re.search("policy|covenant", e.get("document_name", ""), re.I)]
+        if not policies:
+            record("No policy document selected. Supply the applicable agreement to assess compliance.",
+                   "Policy coverage")
+            return agent_findings
 
-        # 2b. Cash >= $10M
-        cash_val = raw_data_dict.get("cash_and_equivalents") or raw_data_dict.get("cash")
-        if cash_val is not None:
-            cash_f = float(cash_val)
-            if cash_f < 10_000_000:
-                agent_findings.append({
-                    "finding_id": str(uuid.uuid4()),
-                    "agent_name": "compliance_check",
-                    "finding_type": "compliance",
-                    "severity": "high",
-                    "claim_text": f"Cash reserves of ${cash_f:,.2f} fall below the minimum required liquidity threshold of $10,000,000.",
-                    "details": {"status": "NON_COMPLIANT", "current_value": f"${cash_f:,.2f}", "threshold": ">= $10,000,000", "policy_reference": "Liquidity Policy §1.2"},
-                    "supporting_evidence": evidence,
-                    "requires_human_review": True,
-                    "review_reason": "Cash reserves violation: below minimum liquidity threshold.",
-                    "confidence": 1.0,
-                })
+        def body(items):
+            return " ".join(" ".join(e.get("passage_text", "").split()) for e in items)
+        policy = body(policies)
+        narrative = body([e for e in evidence if e not in policies])
+        # Use the exact same Decimal operands as the main calculator.
+        from app.analysis.ratios import FinancialRatioCalculator
+        exact = FinancialRatioCalculator().calculate_all(raw_data_dict)
+        checks = [
+            ("101", "Current ratio", exact["current_ratio"].value, "minimum", "x"),
+            ("102", "Cash and equivalents", raw_data_dict.get("cash_and_equivalents"), "minimum", "USD"),
+            ("103", "Debt to equity", exact["debt_to_equity"].value, "below", "x"),
+            ("104", "Interest coverage", exact["interest_coverage"].value, "minimum", "x"),
+            ("105", "Capital expenditure", raw_data_dict.get("capital_expenditure"), "approval", "USD"),
+        ]
+        found_rule = False
+        for code, label, amount, comparison, unit in checks:
+            clauses = re.findall(rf"\bC-{code}\b((?:(?!\bC-\d{{3}}\b).){{0,380}})", policy, re.I)
+            if not clauses:
+                continue
+            pattern = r"USD\s*([\d,]+(?:\.\d+)?)" if unit == "USD" else r"(\d+(?:\.\d+)?)\s*x\b"
+            expected = {"101": r"current ratio", "102": r"cash", "103": r"debt|leverage",
+                        "104": r"interest coverage", "105": r"capital expenditure"}
+            # Overlapping chunks may repeat just the title before the complete rule.
+            limits = {Decimal(match[1].replace(",", "")) for block in clauses
+                      if re.search(expected[code], block, re.I)
+                      and (match := re.search(pattern, block, re.I))}
+            if not limits:
+                continue
+            found_rule = True
+            ref = "C-" + code
+            if len(limits) > 1:
+                record(f"{ref} has conflicting thresholds. Confirm the applicable policy version.", ref)
+                continue
+            threshold = limits.pop()
+            if amount is None:
+                record(f"{ref} — Cannot check {label.lower()} without the underlying amounts.", ref)
+                continue
+            value = Decimal(str(amount))
+            if comparison == "approval":
+                if abs(value) > threshold:
+                    record(f"{ref} — {label} USD {abs(value):,.2f} exceeds USD {threshold:,.2f}. "
+                           "Confirm prior written authorization. The amount alone cannot establish a breach.",
+                           ref, "AUTHORIZATION_REQUIRED")
+            elif ((comparison == "minimum" and value < threshold) or
+                  (comparison == "below" and value >= threshold)):
+                measure = f"USD {value:,.2f}" if unit == "USD" else f"{value:.4f}x"
+                target = f"USD {threshold:,.2f}" if unit == "USD" else f"{threshold}x"
+                rule = "at least" if comparison == "minimum" else "below"
+                record(f"{ref} — {label} {measure} is outside the stated limit ({rule} {target}). "
+                       "Confirm applicability for the reporting period.", ref, "REVIEW_REQUIRED", "high")
 
-        # 2c. Debt/Equity < 1.20x
-        if ratios and "debt_to_equity" in ratios:
-            de_val = ratios["debt_to_equity"].get("value")
-            if de_val is not None:
-                de_f = float(de_val)
-                if de_f > 1.20:
-                    agent_findings.append({
-                        "finding_id": str(uuid.uuid4()),
-                        "agent_name": "compliance_check",
-                        "finding_type": "compliance",
-                        "severity": "high",
-                        "claim_text": f"Debt-to-Equity ratio of {de_f:.2f}x exceeds the policy covenant limit of 1.20x.",
-                        "details": {"status": "NON_COMPLIANT", "current_value": f"{de_f:.2f}x", "threshold": "< 1.20x", "policy_reference": "Leverage Covenant §2.1"},
-                        "supporting_evidence": evidence,
-                        "requires_human_review": True,
-                        "review_reason": "Leverage covenant violation: Debt-to-Equity exceeds limit.",
-                        "confidence": 1.0,
-                    })
+        # A policy dated after the filing cannot substantiate a historical violation.
+        if found_rule:
+            from datetime import datetime
+            def date_in(text, pattern):
+                match = re.search(pattern + r"\s*:?\s*(\d{1,2} [A-Za-z]+ \d{4}|[A-Za-z]+ \d{1,2},? \d{4})", text, re.I)
+                if match:
+                    for fmt in ("%B %d %Y", "%d %B %Y"):
+                        try:
+                            return datetime.strptime(match[1].replace(",", ""), fmt).date()
+                        except ValueError:
+                            continue
+            end = date_in(narrative, "fiscal year ended")
+            effective = date_in(policy, r"effective(?: date)?")
+            if effective and end and effective > end:
+                record(f"Policy effective {effective} follows the reporting date {end}. "
+                       "Confirm the version in force before treating any flag as a violation.",
+                       "Policy effective date", severity="high")
+            customer = re.search(r"largest [^.]{0,55}customer [^.]{0,35}?(\d+(?:\.\d+)?)%", narrative, re.I)
+            disclosure = re.search(r"(?:customer|concentration)[^.]{0,110}?(?:more than|exceeding|above)\s+(\d+(?:\.\d+)?)%", policy, re.I)
+            if customer and disclosure and Decimal(customer[1]) > Decimal(disclosure[1]):
+                record(f"Customer concentration {customer[1]}% exceeds {disclosure[1]}%. Verify Audit Committee disclosure.",
+                       "Customer concentration", "DISCLOSURE_REQUIRED")
+            exposure = re.search(r"potential damages of up to USD\s*([\d,]+)", narrative, re.I)
+            escalation = re.search(r"legal exposure (?:above|exceeding) USD\s*([\d,]+)", policy, re.I)
+            if exposure and escalation and Decimal(exposure[1].replace(",", "")) > Decimal(escalation[1].replace(",", "")):
+                record(f"Potential damages up to USD {exposure[1]} exceed USD {escalation[1]}. "
+                       "Verify escalation and disclosure. The exposure is contingent.",
+                       "Litigation disclosure", "ESCALATION_REQUIRED", "high")
 
-        # 2d. Interest Coverage >= 2.00x
-        if ratios and "interest_coverage" in ratios:
-            ic_val = ratios["interest_coverage"].get("value")
-            if ic_val is not None:
-                ic_f = float(ic_val)
-                if ic_f < 2.00:
-                    agent_findings.append({
-                        "finding_id": str(uuid.uuid4()),
-                        "agent_name": "compliance_check",
-                        "finding_type": "compliance",
-                        "severity": "high",
-                        "claim_text": f"Interest coverage ratio of {ic_f:.2f}x is below the required covenant threshold of 2.00x.",
-                        "details": {"status": "NON_COMPLIANT", "current_value": f"{ic_f:.2f}x", "threshold": ">= 2.00x", "policy_reference": "Debt Service Policy §3.1"},
-                        "supporting_evidence": evidence,
-                        "requires_human_review": True,
-                        "review_reason": "Debt service violation: Interest coverage below threshold.",
-                        "confidence": 1.0,
-                    })
+        # Unstructured policies can still be reviewed with the configured model.
+        if found_rule:
+            if not agent_findings:
+                record("No exception detected in the recognized limits. Verify policy coverage and dates.",
+                       "Policy scope", "REVIEW_REQUIRED")
+            return agent_findings
+        if not policy.strip():
+            record("No readable policy terms were found.", "Policy coverage")
+            return agent_findings
 
-        # 2e. CapEx authorization threshold = $12M
-        capex_val = raw_data_dict.get("capital_expenditure") or raw_data_dict.get("capex")
-        if capex_val is not None:
-            capex_f = float(capex_val)
-            if capex_f > 12_000_000:
-                agent_findings.append({
-                    "finding_id": str(uuid.uuid4()),
-                    "agent_name": "compliance_check",
-                    "finding_type": "compliance",
-                    "severity": "high",
-                    "claim_text": f"Capital expenditure of ${capex_f:,.2f} exceeds the board authorization threshold of $12,000,000.",
-                    "details": {"status": "NON_COMPLIANT", "current_value": f"${capex_f:,.2f}", "threshold": "<= $12,000,000", "policy_reference": "CapEx Authorization Policy §4.2"},
-                    "supporting_evidence": evidence,
-                    "requires_human_review": True,
-                    "review_reason": "CapEx authorization threshold violation.",
-                    "confidence": 1.0,
-                })
-
-        # 3. LLM Policy check based on evidence
         evidence_lines = []
         for i, ev in enumerate(evidence, 1):
             text = ev.get("passage_text", ev.get("text", ""))
@@ -202,9 +205,9 @@ Instructions:
                     "agent_name": "compliance_check",
                     "finding_type": "compliance",
                     "severity": f.severity.lower(),
-                    "claim_text": f.claim_text,
+                    "claim_text": "Unverified policy interpretation — " + f.claim_text,
                     "details": {
-                        "status": f.status,
+                        "status": "REVIEW_REQUIRED",
                         "policy_reference": f.policy_reference,
                     },
                     "supporting_evidence": evidence,
@@ -213,6 +216,8 @@ Instructions:
                     "confidence": f.confidence,
                 })
         except Exception as e:
-            logger.error(f"Compliance Assessment LLM call failed: {e}")
+            logger.warning("Policy review unavailable: %s", type(e).__name__)
+        if not agent_findings:
+            record("Policy terms could not be checked automatically. Verify the original policy.", "Policy coverage")
 
         return agent_findings

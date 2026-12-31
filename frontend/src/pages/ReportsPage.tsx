@@ -22,7 +22,8 @@ export function ReportsPage() {
   const { data: reports = [], isLoading: reportsLoading, error } = useQuery({
     queryKey: ['reports'],
     queryFn: listReports,
-    staleTime: 30_000,
+    refetchOnMount: "always",
+    staleTime: 0,
   })
 
   const handleView = async (report: ReportResponse) => {
@@ -66,7 +67,7 @@ export function ReportsPage() {
       <div className="page-header animate-fade-in">
         <div>
           <h2 className="page-title">Executive Reports</h2>
-          <p className="page-subtitle">Exportable intelligence summaries and compliance artifacts.</p>
+          <p className="page-subtitle">Only reports with completed human approval appear here.</p>
         </div>
       </div>
 
@@ -109,7 +110,7 @@ export function ReportsPage() {
           <div className="flex flex-col items-center justify-center py-16 text-center">
             <FileBarChart2 className="w-10 h-10 text-fv-faint mb-4" />
             <p className="text-sm font-medium text-fv-secondary">No reports generated yet</p>
-            <p className="text-xs text-fv-muted mt-1">Run a workflow analysis to generate your first intelligence report.</p>
+            <p className="text-xs text-fv-muted mt-1">Review and approve all findings in the Approval Center to generate a report.</p>
           </div>
         ) : (
           <div className="divide-y divide-white/[0.02]">

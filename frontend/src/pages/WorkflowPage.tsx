@@ -58,12 +58,14 @@ export function WorkflowPage() {
 
   const {
     data: previewData,
+    error: previewError,
     isLoading: previewLoading,
   } = useQuery({
     queryKey: ['workflow-preview', selectedDocIds],
     queryFn: () => previewWorkflowData(selectedDocIds),
     enabled: selectedDocIds.length > 0,
-    staleTime: 5000,
+    retry: false,
+    staleTime: 0,
   })
 
   useEffect(() => {
@@ -130,12 +132,12 @@ export function WorkflowPage() {
 
   const formatFieldValue = (val: number) => {
     if (Math.abs(val) >= 1_000_000) {
-      return `$${(val / 1_000_000).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}M`
+      return `${(val / 1_000_000).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}M`
     }
-    return `$${val.toLocaleString()}`
+    return `${val.toLocaleString()}`
   }
 
-  const isReady = Boolean(previewData?.ready && totalPreviewRecords > 0)
+  const isReady = Boolean(!previewError && !previewLoading && previewData?.ready && totalPreviewRecords > 0)
 
   return (
     <div className="p-6 lg:p-8 max-w-4xl mx-auto space-y-6">
@@ -185,7 +187,7 @@ export function WorkflowPage() {
                       onClick={() => setValue('document_ids', completedDocs.map((d) => d.id), { shouldValidate: true })}
                       className="text-xs text-accent-cyan hover:underline font-medium"
                     >
-                      Select All
+                      Select all files
                     </button>
                     <span className="text-fv-muted text-xs">•</span>
                     <button
@@ -199,6 +201,7 @@ export function WorkflowPage() {
                 )}
               </div>
               
+              <p className="text-xs text-fv-secondary">Select one company and currency. Include the income statement and balance sheet for all ten ratios. Add the relevant policy for compliance checks.</p>
               {docsLoading ? (
                 <div className="skeleton h-32 w-full" />
               ) : completedDocs.length === 0 ? (
@@ -347,7 +350,7 @@ export function WorkflowPage() {
                       </span>
                     ) : isReady ? (
                       <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-positive bg-positive/10 border border-positive/20 px-2.5 py-1 rounded">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Verified
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Data available
                       </span>
                     ) : (
                       <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-warning bg-warning/10 border border-warning/20 px-2.5 py-1 rounded">
@@ -356,6 +359,7 @@ export function WorkflowPage() {
                     )}
                   </div>
 
+                  {previewError && <p role="alert" className="text-negative text-sm">{extractApiError(previewError)}</p>}
                   {previewData && (
                     <div className="space-y-4">
                       <div className="grid grid-cols-3 gap-3">

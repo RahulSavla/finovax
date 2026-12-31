@@ -130,7 +130,7 @@ async def test_compliance_and_approval(meridian_fy2024_records):
         entity_name="Meridian Technologies",
         period_label="FY2024",
         raw_data_dict=data_dict,
-        evidence=[],
+        evidence=[{"source_kind": "policy", "passage_text": "C-101 Current ratio minimum 1.50x."}],
         ratios=ratios
     )
 
@@ -212,6 +212,9 @@ async def test_workflow_tenant_isolation_rejects_unauthorized_user():
     # Mock document owned by "user-owner"
     mock_doc = MagicMock(spec=Document)
     mock_doc.original_filename = "annual.xlsx"
+    mock_doc.status = "completed"
+    mock_doc.document_type = "xlsx"
+    mock_doc.chunks = []
     mock_doc.id = "doc-secret-001"
     mock_doc.owner_id = "user-owner"
     mock_doc.entity_name = "Secret Corp"
@@ -240,6 +243,9 @@ async def test_workflow_tenant_isolation_rejects_unauthorized_user():
 async def test_workflow_refuses_zero_financial_records():
     mock_doc = MagicMock(spec=Document)
     mock_doc.original_filename = "annual.xlsx"
+    mock_doc.status = "completed"
+    mock_doc.document_type = "xlsx"
+    mock_doc.chunks = []
     mock_doc.id = "doc-empty-001"
     mock_doc.owner_id = "user-valid"
     mock_doc.entity_name = "Empty Corp"
@@ -275,6 +281,9 @@ async def test_workflow_refuses_zero_financial_records():
 async def test_preview_endpoint_structure_and_readiness():
     mock_doc = MagicMock(spec=Document)
     mock_doc.original_filename = "annual.xlsx"
+    mock_doc.status = "completed"
+    mock_doc.document_type = "xlsx"
+    mock_doc.chunks = []
     mock_doc.id = "doc-001"
     mock_doc.owner_id = "user-test"
     mock_doc.entity_name = "Meridian Technologies"
@@ -282,6 +291,9 @@ async def test_preview_endpoint_structure_and_readiness():
 
     mock_rec = MagicMock()
     mock_rec.field_name = "revenue"
+    mock_rec.document_id = mock_doc.id
+    mock_rec.extraction_method = "table_parse"
+    mock_rec.confidence = 1.0
     mock_rec.value = Decimal("125000000")
 
     mock_db = AsyncMock()

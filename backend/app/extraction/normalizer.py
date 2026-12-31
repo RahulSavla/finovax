@@ -395,8 +395,13 @@ class FinancialDataNormalizer:
         chunk_id: Optional[str] = None,
     ) -> list[ExtractionResult]:
         """Extract from Excel sheets: {sheet_name: [[row_cells], ...]}."""
+        import re
         results = []
         for sheet_name, rows in sheets.items():
+            if re.search(r"\bratios?\b", sheet_name, re.I):
+                continue
+            columns, parts = {}, {}
+            sheet_start = len(results)
             # Detect unit from first few rows (header)
             unit_hint = None
             for row in rows[:5]:
@@ -409,9 +414,31 @@ class FinancialDataNormalizer:
                 if not row or len(row) < 2:
                     continue
 
-                # Filter out None cells
-                cells = [str(c).strip() for c in row if c is not None and str(c).strip() != ""]
+                raw = [str(v).strip() if v is not None else "" for v in row]
+                years = {v.upper().replace(" ", ""): i for i, v in enumerate(raw)
+                         if re.fullmatch(r"FY\s*20\d\d", v, re.I)}
+                if years:
+                    columns = years
+                    continue
+                if columns:
+                    idx = columns.get(period_label.upper().replace(" ", ""))
+                    if idx is None or idx >= len(raw) or not raw[idx]:
+                        continue
+                    cells = [raw[0], raw[idx]]
+                else:
+                    cells = [v for v in raw if v]
                 if len(cells) < 2:
+                    continue
+                # Combine distinct terms only in the same sheet and fiscal column.
+                portion = re.fullmatch(
+                    r"(current portion of|short[- ]term|current|long[- ]term|non[- ]?current) (borrowings?|debt)",
+                    cells[0], re.I)
+                if portion:
+                    key = "long" if portion[1].lower().startswith(("long", "non")) else "short"
+                    part = await self._process_row(cells[0], cells[1], document_id, entity_name,
+                        period_label, unit_hint, chunk_id, sheet_name, None, "table_parse", "total_debt")
+                    if part:
+                        parts.setdefault(key, []).append(part)
                     continue
 
                 # Try (cell 0, cell 1) first
@@ -459,6 +486,13 @@ class FinancialDataNormalizer:
                     )
                     if result:
                         results.append(result)
+
+            if (len(parts.get("short", [])) == len(parts.get("long", [])) == 1
+                    and not any(r.field_name == "total_debt" for r in results[sheet_start:])):
+                debt = parts["short"][0]
+                debt.value += parts["long"][0].value
+                debt.source_row += " + " + parts["long"][0].source_row
+                results.append(debt)
 
         reconciled = self._reconcile_records(results)
         logger.info(
@@ -594,6 +628,7 @@ class FinancialDataNormalizer:
         period_label: str,
         tables: Optional[list[list[list[str]]]] = None,
         chunk_id: Optional[str] = None,
+        initial_records: Optional[list[ExtractionResult]] = None,
     ) -> list[ExtractionResult]:
         """Extract structured financial data from text/PDF.
         
@@ -603,7 +638,7 @@ class FinancialDataNormalizer:
           3. LLM extraction fallback ONLY for fields not yet extracted
           4. Reconcile duplicates: table > deterministic text > LLM
         """
-        results: list[ExtractionResult] = []
+        results: list[ExtractionResult] = list(initial_records or [])
 
         # 1. Deterministic tables
         if tables:
@@ -636,7 +671,8 @@ class FinancialDataNormalizer:
                                 break
 
         # 2. Deterministic text lines
-        det_pairs = self._extract_deterministic_lines(text_content)
+        import asyncio
+        det_pairs = await asyncio.to_thread(self._extract_deterministic_lines, text_content)
         for lbl, val in det_pairs:
             field = map_label_to_field(lbl)
             if field:
@@ -805,6 +841,9 @@ class FinancialDataNormalizer:
             logger.debug("Could not parse value for field '%s', raw='%s'", field_name, raw_value)
             return None
 
+        # Normalize outflows, preserving signed profits and operating cash flow.
+        if field_name in {"interest_expense", "cost_of_goods_sold", "operating_expenses", "capital_expenditure"}:
+            value = abs(value)
         return ExtractionResult(
             document_id=document_id,
             chunk_id=chunk_id,

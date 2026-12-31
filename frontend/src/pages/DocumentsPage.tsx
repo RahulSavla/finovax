@@ -1,7 +1,7 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Upload, FileText, Trash2, AlertCircle, CheckCircle2, Loader2, X, Database } from 'lucide-react'
-import { listDocuments, uploadDocument, deleteDocument } from '@/api/documents'
+import { listDocuments, uploadDocument, retryDocument, deleteDocument } from '@/api/documents'
 import { formatFileSize, formatDate, extractApiError } from '@/utils/format'
 import { statusClass, statusLabel } from '@/utils/severity'
 import { cn } from '@/utils/cn'
@@ -81,10 +81,16 @@ function UploadZone({
 function DocumentRow({
   doc,
   onDelete,
+  onRetry,
+  retrying,
 }: {
+  onRetry: (id: string) => void
+  retrying: boolean
   doc: DocumentResponse
   onDelete: (id: string) => void
 }) {
+  const busy = doc.status === 'processing' || doc.status === 'pending'
+  const cloudPdf = Boolean(import.meta.env.VITE_API_URL) && doc.document_type === 'pdf'
   const ext = doc.document_type.toUpperCase()
   return (
     <div className="flex items-center gap-4 px-5 py-4 hover:bg-white/[0.02] transition-colors border-b border-white/[0.04] last:border-0 group">
@@ -99,8 +105,23 @@ function DocumentRow({
           <span className="w-1 h-1 rounded-full bg-white/10" />
           <span>{formatFileSize(doc.file_size)}</span>
           <span className="w-1 h-1 rounded-full bg-white/10" />
-          <span className="flex items-center gap-1"><Database className="w-3 h-3" /> {doc.total_chunks} blocks</span>
+          {busy ? (
+            <span role="status">{doc.status === 'pending' ? 'Queued' : doc.total_chunks
+              ? 'Indexing ' + doc.total_chunks + ' blocks' : 'Reading document'}</span>
+          ) : (
+            <span className="flex items-center gap-1"><Database className="w-3 h-3" /> {doc.total_chunks} blocks</span>
+          )}
         </div>
+        {cloudPdf && busy && (
+          <p className="text-xs text-fv-secondary mt-2">Saved. Processing continues if you leave this page.</p>
+        )}
+        {doc.status === 'failed' && (
+          <div className="mt-2 text-xs text-negative">
+            <p>{doc.error_message || 'Processing failed.'}</p>
+            {cloudPdf && <button className="mt-2 font-semibold text-accent-emerald" disabled={retrying}
+              onClick={() => onRetry(doc.id)}>{retrying ? 'Queuing…' : 'Retry PDF'}</button>}
+          </div>
+        )}
       </div>
       
       <span className={cn('shrink-0 w-28 text-center', statusClass[doc.status])}>
@@ -113,6 +134,7 @@ function DocumentRow({
       </p>
       
       <button
+        disabled={busy}
         onClick={() => onDelete(doc.id)}
         className="p-2 rounded-md text-fv-muted opacity-0 group-hover:opacity-100 hover:text-negative hover:bg-negative/10 transition-all shrink-0 ml-2"
         aria-label={`Delete ${doc.original_filename}`}
@@ -147,6 +169,25 @@ export function DocumentsPage() {
     },
   })
 
+  const activeIds = useRef(new Set<string>())
+  useEffect(() => {
+    if (!data) return
+    if (data.documents.some(d => activeIds.current.has(d.id) && d.status === 'completed')) {
+      queryClient.invalidateQueries({ predicate: q => String(q.queryKey[0]).startsWith('analytics') })
+    }
+    activeIds.current = new Set(data.documents.filter(d =>
+      d.status === 'pending' || d.status === 'processing').map(d => d.id))
+  }, [data, queryClient])
+
+  const retryMutation = useMutation({
+    mutationFn: retryDocument,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['documents'] })
+      showToast('success', 'PDF queued for processing.')
+    },
+    onError: (err) => showToast('error', extractApiError(err)),
+  })
+
   const handleUploadMultiple = async (files: File[]) => {
     if (files.length === 0) return
 
@@ -157,6 +198,7 @@ export function DocumentsPage() {
     })
 
     let successfulCount = 0
+    let queued = 0
     const errors: string[] = []
 
     for (let i = 0; i < files.length; i++) {
@@ -179,6 +221,7 @@ export function DocumentsPage() {
         const result = await uploadDocument(file)
         if (result.status === 'failed') throw new Error(result.error_message || 'Processing failed.')
 
+        if (result.status === 'pending' || result.status === 'processing') queued++
         successfulCount++
         queryClient.invalidateQueries({ queryKey: ['documents'] })
       } catch (err) {
@@ -193,7 +236,7 @@ export function DocumentsPage() {
     if (errors.length === 0) {
       showToast(
         'success',
-        files.length === 1
+        queued ? "Upload saved. Follow processing in the vault below." : files.length === 1
           ? `"${files[0].name}" ingested to intelligence core.`
           : `${successfulCount} documents ingested securely.`
       )
@@ -261,12 +304,12 @@ export function DocumentsPage() {
                 </span>
               </div>
               
-              <div className="w-full max-w-md bg-surface border border-white/10 rounded-full h-2 overflow-hidden shadow-inner">
+              {uploadProgress.total > 1 && <div className="w-full max-w-md bg-surface border border-white/10 rounded-full h-2 overflow-hidden shadow-inner">
                 <div
                   className="h-full bg-gradient-to-r from-accent-emerald to-accent-cyan transition-all duration-300 rounded-full shadow-[0_0_10px_rgba(25,211,162,0.5)]"
-                  style={{ width: `${Math.round((uploadProgress.current / uploadProgress.total) * 100)}%` }}
+                  style={{ width: `${Math.round(((uploadProgress.current - 1) / uploadProgress.total) * 100)}%` }}
                 />
-              </div>
+              </div>}
               <p className="text-[11px] text-fv-muted uppercase tracking-widest font-semibold">
                 Parsing · Extracting · Embedding Data Blocks
               </p>
@@ -306,7 +349,7 @@ export function DocumentsPage() {
         ) : (
           <div className="divide-y divide-white/[0.02]">
             {documents.map((doc) => (
-              <DocumentRow key={doc.id} doc={doc} onDelete={(id) => deleteMutation.mutate(id)} />
+              <DocumentRow key={doc.id} doc={doc} retrying={retryMutation.isPending} onRetry={id => retryMutation.mutate(id)} onDelete={(id) => deleteMutation.mutate(id)} />
             ))}
           </div>
         )}

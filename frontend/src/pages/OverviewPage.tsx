@@ -9,10 +9,10 @@ import {
 import {
   TrendingUp, Building2, AlertTriangle, ShieldCheck,
   DollarSign, Activity, BarChart3, Layers, PlusCircle,
-  FileDown, ArrowRightLeft, X, Loader2, Target, Zap
+  ArrowRightLeft, X, Target, Zap
 } from 'lucide-react'
 import {
-  getHistoricalAnalytics, getAnalytics, getEntities, downloadExecutivePdf,
+  getHistoricalAnalytics, getAnalytics, getEntities,
   type HistoricalPeriodData
 } from '@/api/analytics'
 import { AuditEvidenceModal, type AuditTarget } from '@/components/analytics/AuditEvidenceModal'
@@ -41,7 +41,6 @@ export function OverviewPage() {
   const [selectedEntity, setSelectedEntity] = useState<string>('')
   const [compareMode, setCompareMode] = useState<boolean>(false)
   const [compareEntity, setCompareEntity] = useState<string>('')
-  const [downloadingPdf, setDownloadingPdf] = useState<boolean>(false)
   const [auditTarget, setAuditTarget] = useState<AuditTarget | null>(null)
 
   const openAudit = (entityName: string, period: string, metric: string, metricLabel: string, formattedValue: string) => {
@@ -140,17 +139,6 @@ export function OverviewPage() {
       peerAssets: peer ? peer.total_assets : 0,
     }
   })
-
-  const handleDownloadPdf = async () => {
-    try {
-      setDownloadingPdf(true)
-      await downloadExecutivePdf(selectedEntity)
-    } catch {
-      alert('Failed to generate or download Executive PDF Dossier. Please try again.')
-    } finally {
-      setDownloadingPdf(false)
-    }
-  }
 
   const handleToggleCompare = () => {
     if (!compareMode) {
@@ -257,21 +245,7 @@ export function OverviewPage() {
             {compareMode ? 'Comparing Peer' : 'Compare Peer'}
           </button>
 
-          {/* Export Executive PDF Dossier */}
-          <button
-            onClick={handleDownloadPdf}
-            disabled={downloadingPdf || historicalLoading}
-            className="flex items-center gap-1.5 py-2 px-3 text-xs font-semibold bg-accent-cyan/10 hover:bg-accent-cyan/20 border border-accent-cyan/30 text-accent-cyan rounded-lg transition-colors shadow-cyan"
-            title="Download institutional Executive PDF Report"
-          >
-            {downloadingPdf ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <FileDown className="w-3.5 h-3.5" />
-            )}
-            Executive PDF
-          </button>
-
+          <Link className="btn-secondary text-xs" to="/reports">Approved reports</Link>
           {/* Run Workflow CTA */}
           <Link
             to="/workflows/new"

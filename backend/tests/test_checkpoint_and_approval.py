@@ -241,7 +241,7 @@ def test_04_pause_at_human_approval(sample_findings_requiring_review):
     assert result["status"] == "awaiting_approval"
     assert any(p["status"] == "PENDING" for p in result["pending_approvals"])
 
-    # If no findings require review, workflow should not pause
+    # Even a clean run requires a human release decision.
     no_review_findings = [
         {
             "finding_id": "find-safe",
@@ -258,8 +258,9 @@ def test_04_pause_at_human_approval(sample_findings_requiring_review):
         "status": "running",
     }
     safe_result = human_approval_node(safe_state)
-    assert safe_result["status"] == "running"
-    assert len(safe_result["pending_approvals"]) == 0
+    assert safe_result["status"] == "awaiting_approval"
+    assert len(safe_result["pending_approvals"]) == 1
+    assert safe_result["pending_approvals"][0]["status"] == "PENDING"
 
 
 @pytest.mark.asyncio

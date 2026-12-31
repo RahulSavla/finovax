@@ -25,6 +25,8 @@ export async function getWorkflow(id: string): Promise<WorkflowResponse> {
 }
 
 interface PendingFinding {
+  ratios?: Record<string, { formula: string; unit: string; value_rounded: number | null; error?: string; missing?: string[]; inputs?: Record<string, number> }>
+
   finding_type: string
   groundedness: string | null
   id: string

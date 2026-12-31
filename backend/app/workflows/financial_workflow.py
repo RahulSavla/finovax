@@ -42,7 +42,7 @@ async def finance_manager_node(state: WorkflowState) -> dict:
     with running("Finance Manager"):
         plan = await manager.plan_workflow(state.get("query", ""))
     plan.assigned_agents = list(dict.fromkeys([*plan.assigned_agents, "financial_analysis", "risk_assessment"]))
-    if "compliance_check" not in plan.assigned_agents and "compliance" in state.get("query", "").lower():
+    if "compliance_check" not in plan.assigned_agents and ("compliance" in state.get("query", "").lower() or any(e.get("source_kind") == "policy" for e in state.get("statement_sources", []))):
         plan.assigned_agents.append("compliance_check")
     plan.search_queries = plan.search_queries[:3] or [state.get("query", "")]
     
@@ -62,7 +62,7 @@ async def retrieval_node(state: WorkflowState) -> dict:
     """
     retriever = DocumentRetrievalAgent()
     queries = state.get("search_queries", [state.get("query", "")])
-    doc_ids = state.get("document_ids", [])
+    doc_ids = state.get("evidence_ids") or state.get("document_ids", [])
     owner_id = state.get("user_id", "")
 
     if not owner_id:
@@ -73,6 +73,10 @@ async def retrieval_node(state: WorkflowState) -> dict:
     with running("Document Retrieval"):
         evidence_dicts = await retriever.retrieve(queries, owner_id=owner_id, document_ids=doc_ids)
 
+    sources = list(state.get("statement_sources", []))
+    seen = {item.get("chunk_id") for item in sources if item.get("chunk_id")}
+    evidence_dicts = sources + [item for item in evidence_dicts
+                                if (not doc_ids or item.get("document_id") in doc_ids) and item.get("chunk_id") not in seen]
     if not evidence_dicts:
         update("Document Retrieval", "No matching passages")
     state["retrieved_evidence"] = evidence_dicts
@@ -106,7 +110,7 @@ async def specialist_agents_node(state: WorkflowState) -> dict:
     if "financial_analysis" in assigned:
         try:
             update("Financial Analysis", "Running")
-            analysis_agent = FinancialAnalysisAgent()
+            analysis_agent = FinancialAnalysisAgent(llm_service=get_llm())
             finding = await analysis_agent.analyze(
                 records_current=raw_records_current,
                 entity_name=entity_name,
@@ -119,7 +123,7 @@ async def specialist_agents_node(state: WorkflowState) -> dict:
             agg_finding: AgentFinding = {
                 "finding_id": str(uuid.uuid4()),
                 "agent_name": "financial_analysis",
-                "claim_text": "Financial analysis completed",
+                "claim_text": f"Review {entity_name} ({current_period}). {finding.interpretation}",
                 "finding_type": "analysis",
                 "severity": "low",
                 "details": finding.ratios,
@@ -137,23 +141,8 @@ async def specialist_agents_node(state: WorkflowState) -> dict:
             update("Financial Analysis", "Failed")
             raise RuntimeError("Financial analysis failed. Check statement data.") from e
 
-    # 2. Build raw_data_dict for compliance (needed whether or not risk runs)
-    from decimal import Decimal
-    raw_data_dict = {}
-    if raw_records_current:
-        if hasattr(raw_records_current[0], 'field_name'):
-            raw_data_dict = {
-                rec.field_name: rec.value
-                for rec in raw_records_current
-                if rec.value is not None
-            }
-        elif isinstance(raw_records_current, list) and len(raw_records_current) > 0 and isinstance(raw_records_current[0], dict):
-            raw_data_dict = {
-                rec['field_name']: Decimal(str(rec['value']))
-                for rec in raw_records_current
-                if rec.get('field_name') and rec.get('value') is not None
-            }
-
+    # The same reconciled amounts drive the ratios and compliance tests.
+    raw_data_dict = getattr(analysis_agent, "current_values", {})
     rules = benchmark_risks(getattr(analysis_agent, "exact_ratios", {}), evidence, current_period)
     all_findings.extend(rules)
     update("Risk Assessment", "Running", rules=len(rules))
@@ -232,34 +221,33 @@ async def groundedness_node(state: WorkflowState) -> dict:
 async def confidence_node(state: WorkflowState) -> dict:
     confident = calculate_confidence(state.get("verified_findings", []))
     
+    for finding in confident:
+        finding["requires_human_review"] = True
+        if not finding.get("review_reason"):
+            finding["review_reason"] = "Confirm this finding before report generation."
     state["verified_findings"] = confident
     state.setdefault("steps_completed", []).append("confidence")
     return {"verified_findings": confident, "steps_completed": state["steps_completed"]}
 
 def human_approval_node(state: WorkflowState) -> dict:
-    """Evaluate findings that require human review.
-
-    If any verified finding has requires_human_review=True, creates pending approval
-    records with status='PENDING' and transitions workflow status to 'awaiting_approval'.
-    The workflow pauses at this checkpoint for human reviewer action.
-    """
-    pending: List[ApprovalRecord] = list(state.get("pending_approvals", []))
-    existing_finding_ids = {p.get("finding_id") for p in pending}
-
+    """Queue every finding, even a clean analysis. No implicit releases."""
+    pending = list(state.get("pending_approvals", []))
+    existing_finding_ids = {p["finding_id"] for p in pending}
     for f in state.get("verified_findings", []):
-        if f.get("requires_human_review"):
-            if f.get("finding_id") not in existing_finding_ids:
-                pending.append({
-                    "approval_id": str(uuid.uuid4()),
-                    "finding_id": f["finding_id"],
-                    "status": "PENDING",
-                    "reviewer_notes": None,
-                    "decided_at": None,
-                })
-                existing_finding_ids.add(f.get("finding_id"))
+        if f["finding_id"] not in existing_finding_ids:
+            pending.append({
+                "approval_id": str(uuid.uuid4()),
+                "finding_id": f["finding_id"],
+                "status": "PENDING",
+                "reviewer_notes": None,
+                "decided_at": None,
+            })
+            existing_finding_ids.add(f.get("finding_id"))
 
-    has_pending = any(p.get("status") == "PENDING" for p in pending)
-    new_status = "awaiting_approval" if has_pending else state.get("status", "running")
+    if not pending:
+        raise ValueError("No findings available for human review")
+    has_pending = any(p["status"] == "PENDING" for p in pending)
+    new_status = "awaiting_approval" if has_pending else "running"
 
     steps = list(state.get("steps_completed", []))
     if "human_approval" not in steps:
@@ -276,50 +264,40 @@ def human_approval_node(state: WorkflowState) -> dict:
 
 
 def report_generation_node(state: WorkflowState) -> dict:
-    report_agent = ReportGenerationAgent()
-    
-    period = state["period_labels"][0] if state.get("period_labels") else "Unknown"
-    entity_name = state.get("entity_name", "Unknown")
-
-    # Exclude rejected findings from final report
-    approval_map = {p.get("finding_id"): p.get("status") for p in state.get("pending_approvals", [])}
-    active_findings = [
-        f for f in state.get("verified_findings", [])
-        if approval_map.get(f.get("finding_id")) != "REJECTED"
-    ]
-    
-    html = report_agent.generate_html_report(
-        entity_name=entity_name,
-        period_label=period,
-        findings=active_findings,
-    )
-    
-    # Determine final workflow status
-    all_rejected = (
-        len(approval_map) > 0 and all(s == "REJECTED" for s in approval_map.values())
-    )
-    has_revision = any(s == "NEEDS_REVISION" for s in approval_map.values())
-    if all_rejected:
-        final_status = "rejected"
-    elif has_revision:
-        final_status = "needs_revision"
-    else:
-        final_status = "completed"
-
-    if final_status != "completed":
-        html = None
-    state["report_html"] = html
-    state["status"] = final_status
-    steps = list(state.get("steps_completed", []))
-    if "report_generation" not in steps:
-        steps.append("report_generation")
-    
+    findings = state.get("verified_findings") or []
+    approvals = state.get("pending_approvals") or []
     progress = dict(state.get("agent_progress", {}))
-    if progress:
-        if approval_map:
-            progress["Human review"] = {"status": "Decided"}
-        progress["Report Generation"] = {"status": "Finished" if html else "Withheld"}
-    return {"agent_progress": progress, "report_html": html, "status": final_status, "steps_completed": steps}
+    steps = list(state.get("steps_completed", []))
+    disposition = review_status(findings, approvals)
+    html = None
+    if disposition == "completed":
+        notes = {a["finding_id"]: a.get("reviewer_notes") for a in approvals}
+        reviewed = [dict(f, reviewer_notes=notes[f["finding_id"]]) for f in findings]
+        html = ReportGenerationAgent().generate_html_report(
+            entity_name=state.get("entity_name", "Unknown"),
+            period_label=(state.get("period_labels") or ["Unknown"])[0],
+            findings=reviewed,
+        )
+        if "report_generation" not in steps:
+            steps.append("report_generation")
+    progress["Human review"] = {"status": disposition if not html else "Approved"}
+    progress["Report Generation"] = {"status": "Finished" if html else "Withheld"}
+    return {"agent_progress": progress, "report_html": html, "status": disposition,
+            "steps_completed": steps}
+
+
+def review_status(findings, approvals):
+    """Require a one-to-one decision for the complete reviewed snapshot."""
+    ids = {f.get("finding_id") for f in findings}
+    if (not ids or None in ids or len(ids) != len(findings) or len(approvals) != len(ids)
+            or ids != {a.get("finding_id") for a in approvals}):
+        return "awaiting_approval"
+    statuses = {a.get("status") for a in approvals}
+    if statuses == {"APPROVED"}:
+        return "completed"
+    if not statuses <= {"APPROVED", "REJECTED", "NEEDS_REVISION"}:
+        return "awaiting_approval"
+    return "rejected" if "REJECTED" in statuses else "needs_revision"
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +349,8 @@ async def start_workflow(
     financial_data: Dict[str, List[Any]],
     user_id: str = "",
     checkpointer: Any = None,
+    evidence_ids=None,
+    statement_sources=None,
 ) -> dict:
     """Create a fresh workflow state and run the graph with checkpoint persistence.
 
@@ -406,6 +386,8 @@ async def start_workflow(
         "entity_name": entity_name,
         "period_labels": period_labels,
         "document_ids": document_ids,
+        "evidence_ids": evidence_ids or document_ids,
+        "statement_sources": statement_sources or [],
         "financial_data": financial_data,
         "steps_completed": [],
         "status": "running",
@@ -456,14 +438,15 @@ async def resume_workflow(
     compiled = graph.compile(checkpointer=cp)
 
     pending = list(state.get("pending_approvals", []))
+    if not pending:
+        raise ValueError("No review records found")
     if approval_decisions:
         dec_by_appr = {d.get("approval_id"): d for d in approval_decisions if d.get("approval_id")}
-        dec_by_find = {d.get("finding_id"): d for d in approval_decisions if d.get("finding_id")}
 
         for p in pending:
-            d = dec_by_appr.get(p.get("approval_id")) or dec_by_find.get(p.get("finding_id"))
+            d = dec_by_appr.get(p.get("approval_id"))
             if d:
-                p["status"] = d.get("status", "APPROVED")
+                p["status"] = d.get("status", "PENDING")
                 p["reviewer_notes"] = d.get("reviewer_notes")
                 p["decided_at"] = d.get("decided_at")
 

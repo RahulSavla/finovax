@@ -64,7 +64,7 @@ export function ApprovalsPage() {
       <div className="page-header animate-fade-in mb-8">
         <div>
           <h2 className="page-title">Approval Center</h2>
-          <p className="page-subtitle">Review flagged findings before a report can be released.</p>
+          <p className="page-subtitle">Approve every finding to generate a report. Rejecting or requesting revision withholds the report for that run.</p>
         </div>
         <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface border border-white/[0.05]">
           <Shield className="w-4 h-4 text-accent-emerald" />
@@ -73,7 +73,7 @@ export function ApprovalsPage() {
       </div>
 
       {workflow && <div className="text-sm text-fv-muted">
-        Reviewing workflow {workflow.slice(0,8)} · <Link className="text-accent-cyan" to="/approvals">Show all workflows</Link>
+        Reviewing workflow {workflow.slice(0,8)} · <Link className="text-accent-cyan" to="/approvals">Show all workflows</Link> · <Link className="text-accent-cyan" to={`/workflows/${workflow}`}>View workflow status</Link>
       </div>}
       {isLoading ? (
         <div className="space-y-4">
@@ -128,6 +128,19 @@ export function ApprovalsPage() {
                   {finding.description}
                 </p>
                 
+                {finding.ratios && <div className="space-y-3 text-sm">
+                  {Object.entries(finding.ratios).map(([name, metric]) => (
+                    <div key={name} className="border-b border-white/10 pb-2">
+                      <div className="flex justify-between gap-4">
+                        <span className="capitalize">{name.replace(/_/g, ' ')}</span>
+                        <strong>{metric.value_rounded == null ? 'N/A' : metric.value_rounded.toFixed(4) + (metric.unit === '%' ? '%' : 'x')}</strong>
+                      </div>
+                      <p className="text-xs text-fv-secondary">{metric.formula}</p>
+                      <p className="text-xs text-fv-muted">{metric.error || metric.missing?.join(', ') ||
+                        Object.entries(metric.inputs ?? {}).map(([key, value]) => key.replace(/_/g, ' ') + ' ' + value.toLocaleString()).join(' · ')}</p>
+                    </div>
+                  ))}
+                </div>}
                 {finding.citations && finding.citations.length > 0 && (
                   <div className="mb-6">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-fv-faint block mb-2">Sourced From</span>

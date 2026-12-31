@@ -25,8 +25,8 @@ python -m venv .venv
 1. In Documents, upload **backend/tests/data/meridian_financials_FY2024.xlsx**. Wait for completed status. The check used this exact fixture and found 20 records and 3 chunks.
 2. In Overview, select the extracted company and expand Financial ratios. The sample current ratio is 1.20x, debt to equity is 3.40x and equity multiplier is 5.60x. Missing inputs in the ratio table appear as N/A. The report benchmarks are project assumptions.
 3. In Financial Chat, ask about FY2024 revenue. Expand a citation for the source text and similarity. If several documents are indexed, select one in Source. Local chat can answer common line-item and ratio questions from matching statement rows and screen leverage, coverage and liquidity against project benchmarks. Try “What is the total revenue?”, “What is the debt-to-equity ratio?” and “What financial risks stand out?”. Source badges open the passages used. Free-form AI interpretation requires a configured model. Unsupported questions may return related passages only.
-4. In Workflows, select the workbook, confirm FY2024 and request a liquidity, solvency and debt covenant review. If prompted, review the findings in Approvals. Save a note and make a decision for each item. The last decision resumes the saved graph. Retry after review is for recovery if resume fails. Revision requires a corrected new analysis.
-5. In Reports, open a completed report and download HTML or PDF. For a two-year test, also upload **backend/tests/data/meridian_income_FY2023.csv**. Select both documents with FY2024 first, then FY2023. The sample revenue change is +13.64%.
+4. In Workflows, select the workbook, confirm FY2024 and request a liquidity, solvency and debt covenant review. Open **Review findings** and review the calculations, risk flags and policy findings in Approvals. Save a note and make a decision for each item. The final approval generates the report from the reviewed findings and notes. Any rejection or request for revision withholds the report for that run. Use **New run with these documents** to start a corrected analysis. Use **Retry after review** only if generation failed after saving all decisions.
+5. Download HTML or PDF from the approved workflow. The Reports page lists approved runs. Previously generated reports without a complete approval history require a new run. For a two-year test, also upload **backend/tests/data/meridian_income_FY2023.csv**. Select both documents with FY2024 first, then FY2023. The sample revenue change is +13.64%.
 
 Use sample data during evaluation. Deleting a document removes the library entry and associated index data. Existing conversations, checkpoints and generated reports can retain earlier excerpts.
 
@@ -90,3 +90,10 @@ Set-Location backend
 $env:FINOVAX_TEST_PORT='8102'
 ..\.venv\Scripts\python.exe -m pytest tests -q
 ~~~
+
+
+## Checking the inputs before approval
+
+Select one company and one consistent set of statements. For a full Meridian FY2024 review, select the FY2024 financial workbook, annual report and applicable policy. The sample income statement in INR crores describes a different dataset. Keep it separate from the USD workbook. If a previous upload was parsed by an older version, upload the original workbook again and select only the fresh copy.
+
+The income statement alone lacks balance-sheet values for seven of the ten ratios. The review screen and report show missing fields or undefined calculations as N/A. Review also covers the difference between project screening thresholds and contractual terms. Confirm policy dates and the evidence for any authorization or disclosure before approving.

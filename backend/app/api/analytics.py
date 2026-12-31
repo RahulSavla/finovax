@@ -157,29 +157,9 @@ async def api_export_executive_pdf(
     user_id: str = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """Generate and download a branded Executive PDF Dossier for an entity."""
-    historical_periods = await api_get_historical_analytics(
-        entity_name=entity_name,
-        user_id=user_id,
-        db=db,
-    )
-    if not historical_periods:
-        from fastapi import HTTPException
-        raise HTTPException(404, "No financial records for this entity")
-    target_entity = entity_name or (historical_periods[0]["entity_name"] if historical_periods else "Corporate Entity")
-    from app.services.pdf_generator import generate_executive_dossier_pdf
-    pdf_bytes = generate_executive_dossier_pdf(target_entity, historical_periods)
-
-    clean_name = "".join(c for c in target_entity if c.isalnum() or c in ("-", "_")).strip() or "Entity"
-    filename = f"FinovaX_Executive_Dossier_{clean_name}.pdf"
-
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"'
-        }
-    )
+    # Entity-wide data can include statements uploaded after approval.
+    from fastapi import HTTPException
+    raise HTTPException(403, "Download an approved workflow PDF from Reports.")
 
 
 @router.get("/evidence")

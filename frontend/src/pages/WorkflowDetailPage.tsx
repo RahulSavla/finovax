@@ -30,6 +30,10 @@ const KNOWN_AGENTS = [
 
 export function WorkflowDetailPage() {
   const { id } = useParams()
+  return <WorkflowView key={id} id={id} />
+}
+
+function WorkflowView({ id }: { id?: string }) {
   const [activeTab, setActiveTab] = useState<'pipeline' | 'report'>('pipeline')
   const [showModal, setShowModal] = useState(false)
   const [reportHtml, setReportHtml] = useState<string | null>(null)
@@ -54,6 +58,7 @@ export function WorkflowDetailPage() {
     enabled: !!id,
     refetchInterval: (q) => {
       const st = q.state.data?.status
+      if (st === 'awaiting_approval') return 5000
       if ((st as string) === 'running' || (st as string) === 'pending') return 2000
       return false
     },
@@ -61,7 +66,7 @@ export function WorkflowDetailPage() {
 
   const isCompleted = wf?.status === 'completed'
   const isRunning = wf?.status === 'running'
-  const hasReport = isCompleted
+  const hasReport = isCompleted && wf?.report_ready === true
   const resume = useMutation({
     mutationFn: () => apiClient.post('/api/workflows/' + id + '/resume'),
     onSuccess: () => refetch(),
@@ -69,14 +74,14 @@ export function WorkflowDetailPage() {
 
   // Auto-fetch report when workflow completes or when switching to report tab
   useEffect(() => {
-    if ((isCompleted || activeTab === 'report') && !reportHtml && !loadingReport && wf?.id) {
+    if (hasReport && !reportHtml && !loadingReport && wf?.id) {
       setLoadingReport(true)
       getReportHtml(wf.id)
         .then((html) => setReportHtml(html))
         .catch(() => setReportHtml('<p style="color:#ef4444;padding:24px;font-family:sans-serif;">Failed to load report content. Please check if the workflow generated the report.</p>'))
         .finally(() => setLoadingReport(false))
     }
-  }, [isCompleted, activeTab, reportHtml, loadingReport, wf?.id])
+  }, [hasReport, activeTab, reportHtml, loadingReport, wf?.id])
 
   if (isLoading) {
     return (
@@ -115,6 +120,7 @@ export function WorkflowDetailPage() {
   })
 
   const handleDownloadReport = async () => {
+    if (!hasReport) return
     setDownloading(true)
     try {
       const res = await apiClient.get(`/api/reports/${wf.id}/download`, { responseType: 'blob' })
@@ -133,7 +139,7 @@ export function WorkflowDetailPage() {
   }
 
   const handleDownloadPdf = async () => {
-    if (!id || !wf) return
+    if (!hasReport || !id || !wf) return
     try {
       setDownloadingPdf(true)
       await downloadWorkflowPdf(id, wf.entity_name || undefined)
@@ -223,6 +229,10 @@ export function WorkflowDetailPage() {
               {wf.created_at ? formatDateTime(wf.created_at) : ''}
             </span>
 
+            {!hasReport && <p className="text-xs text-fv-secondary max-w-xs">
+              {wf.status === 'awaiting_approval' ? 'Report generation waits for approval of all findings.'
+                : isRunning ? 'Analysis in progress.' : 'Report withheld. Start a new run to review updated evidence.'}
+            </p>}
             {/* Quick Header Actions */}
             {hasReport && (
               <div className="flex items-center gap-2 mt-2">
@@ -260,7 +270,7 @@ export function WorkflowDetailPage() {
       </div>
 
       {/* Completion Banner */}
-      {isCompleted && (
+      {hasReport && (
         <div className="p-4 rounded-xl bg-gradient-to-r from-emerald-500/10 via-cyan-500/10 to-transparent border border-emerald-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-fade-in shadow-sm">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
@@ -269,7 +279,7 @@ export function WorkflowDetailPage() {
             <div>
               <p className="text-sm font-semibold text-white">Pipeline Execution Completed</p>
               <p className="text-xs text-fv-muted mt-0.5">
-                Executive intelligence report generated with {findings.length} findings verified and synthesized across all active specialist agents.
+                Report generated after human approval of all {findings.length} findings.
               </p>
             </div>
           </div>
@@ -309,7 +319,7 @@ export function WorkflowDetailPage() {
           </span>
         </button>
 
-        <button
+        {hasReport && <button
           onClick={() => setActiveTab('report')}
           className={cn(
             "flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg transition-all relative",
@@ -320,20 +330,11 @@ export function WorkflowDetailPage() {
         >
           <FileBarChart2 className="w-4 h-4 text-accent-emerald" />
           Executive Report
-          {hasReport ? (
-            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-              Ready
-            </span>
-          ) : (
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-fv-muted">
-              Generating...
-            </span>
-          )}
-        </button>
+        </button>}
       </div>
 
       {/* TAB 1: PIPELINE VIEW */}
-      {activeTab === 'pipeline' && (
+      {(!hasReport || activeTab === 'pipeline') && (
         <div className="space-y-6 animate-fade-in">
           {/* Animated Pipeline Graph with ALL pipeline agents */}
           <AgentProgress stages={wf.state_data?.agent_progress} />
@@ -405,7 +406,7 @@ export function WorkflowDetailPage() {
                   {isRunning && (
                     <span className="text-[10px] font-mono text-accent-cyan animate-pulse">EXECUTING...</span>
                   )}
-                  {isCompleted && (
+                  {hasReport && (
                     <span className="text-[10px] font-mono text-emerald-400">PIPELINE FINISHED</span>
                   )}
                 </div>
@@ -482,7 +483,7 @@ export function WorkflowDetailPage() {
       )}
 
       {/* TAB 2: INLINE EXECUTIVE REPORT VIEW */}
-      {activeTab === 'report' && (
+      {hasReport && activeTab === 'report' && (
         <div className="space-y-4 animate-fade-in">
           {/* Action Toolbar */}
           <div className="card px-6 py-4 flex flex-wrap items-center justify-between gap-4 bg-surface/90 border border-white/[0.06]">
@@ -581,7 +582,7 @@ export function WorkflowDetailPage() {
       )}
 
       {/* Fullscreen Report Modal */}
-      {showModal && (
+      {hasReport && showModal && (
         <div
           className="fixed inset-0 z-50 flex items-stretch bg-black/80 backdrop-blur-sm p-4 sm:p-6"
           onClick={() => setShowModal(false)}

@@ -20,6 +20,11 @@ export async function uploadDocument(file: File): Promise<DocumentResponse> {
   return res.data
 }
 
+export async function retryDocument(id: string): Promise<DocumentResponse> {
+  const res = await apiClient.post<DocumentResponse>(`/api/documents/${id}/retry`)
+  return res.data
+}
+
 export async function deleteDocument(id: string): Promise<void> {
   await apiClient.delete(`/api/documents/${id}`)
 }

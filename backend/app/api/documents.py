@@ -4,7 +4,8 @@ from pathlib import Path
 import uuid
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from sqlalchemy.orm import noload
+from fastapi import Request, Response, APIRouter, Depends, HTTPException, UploadFile, File, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from fastapi.security import HTTPAuthorizationCredentials
@@ -30,6 +31,7 @@ def _get_user_id(credentials: HTTPAuthorizationCredentials) -> str:
 
 @router.post("/upload", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
 async def upload_document(
+    request: Request, response: Response,
     file: UploadFile = File(...),
     credentials: HTTPAuthorizationCredentials = Depends(security_scheme),
     db: AsyncSession = Depends(get_db),
@@ -57,7 +59,9 @@ async def upload_document(
     document_id = str(uuid.uuid4())
     stored_filename = f"{document_id}.{extension}"
 
-    file_path = await save_upload_file(content, stored_filename, document_id)
+    queued = settings.cloud and extension == "pdf"
+    file_path = (f"postgres/{stored_filename}" if queued else
+                 await save_upload_file(content, stored_filename, document_id))
 
     document = Document(
         id=document_id,
@@ -78,9 +82,14 @@ async def upload_document(
         await db.commit()
         await db.refresh(document)
     except Exception:
-        if settings.cloud:
+        if settings.cloud and not queued:
             Path(file_path).unlink(missing_ok=True)
         raise
+
+    if queued:
+        request.app.state.pdf_wake.set()
+        response.status_code = status.HTTP_202_ACCEPTED
+        return DocumentResponse.model_validate(document)
 
     try:
         document = await process_document(document_id, file_path, extension, db)
@@ -109,7 +118,7 @@ async def list_documents(
     user_id = _get_user_id(credentials)
 
     result = await db.execute(
-        select(Document)
+        select(Document).options(noload(Document.chunks))
         .where(Document.owner_id == user_id)
         .order_by(Document.created_at.desc())
     )
@@ -144,6 +153,30 @@ async def get_document(
     return DocumentResponse.model_validate(document)
 
 
+@router.post("/{document_id}/retry", response_model=DocumentResponse, status_code=202)
+async def retry_pdf(
+    document_id: str, request: Request,
+    credentials: HTTPAuthorizationCredentials = Depends(security_scheme),
+    db: AsyncSession = Depends(get_db),
+):
+    if not settings.cloud:
+        raise HTTPException(404, "Only available for hosted PDFs.")
+    document = await db.scalar(select(Document).options(noload(Document.chunks)).where(
+        Document.id == document_id, Document.owner_id == _get_user_id(credentials),
+        Document.document_type == "pdf",
+    ).with_for_update())
+    if document is None:
+        raise HTTPException(404, "PDF not found")
+    if document.status != DocumentStatus.FAILED:
+        raise HTTPException(409, "Only failed PDFs can be retried.")
+    document.status = DocumentStatus.PENDING
+    document.error_message = None
+    document.total_chunks = 0
+    await db.commit()
+    request.app.state.pdf_wake.set()
+    return DocumentResponse.model_validate(document)
+
+
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(
     document_id: str,
@@ -163,6 +196,9 @@ async def delete_document(
 
     if not document:
         raise HTTPException(status_code=404, detail="Document not found")
+
+    if settings.cloud and document.status in (DocumentStatus.PENDING, DocumentStatus.PROCESSING):
+        raise HTTPException(409, "Wait for processing to finish before deleting.")
 
     # Delete from ChromaDB
     try:

@@ -69,97 +69,29 @@ async def api_action_approval(
     if not approval:
         raise HTTPException(status_code=404, detail="Approval not found")
 
-    workflow_res = await db.execute(select(Workflow).where(Workflow.id == approval.finding.workflow_id))
+    workflow_res = await db.execute(select(Workflow).where(Workflow.id == approval.finding.workflow_id).with_for_update())
     workflow = workflow_res.scalar_one_or_none()
     if not workflow or workflow.user_id != user_id:
         raise HTTPException(status_code=403, detail="Unauthorized access to approval")
         
-    # Prevent duplicate decisions
-    if approval.status in ["APPROVED", "REJECTED", "NEEDS_REVISION"]:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Approval has already been decided with status: {approval.status}"
-        )
-
-    # Update DB with decision and reviewer attribution
-    now_utc = datetime.now(timezone.utc)
-    approval.status = request.action
-    approval.reviewer_notes = request.reviewer_notes
-    approval.reviewer_id = user_id
-    approval.workflow_id = workflow.id
-    approval.decided_at = now_utc
-
-    # Persist decision to DB first before resuming
-    await db.commit()
-    await db.refresh(approval)
-
-    # Check if all approvals for this workflow are now resolved
-    workflow_id = workflow.id
-    remaining_pending = await db.execute(
-        select(Approval)
-        .join(Finding, Approval.finding_id == Finding.id)
-        .where(Finding.workflow_id == workflow_id)
-        .where(Approval.status == "PENDING")
+    # Serialize decisions on the workflow, including automatic resumption.
+    from sqlalchemy import update
+    if approval.status in ("APPROVED", "REJECTED", "NEEDS_REVISION"):
+        raise HTTPException(400, "Approval has already been decided.")
+    if workflow.status != "awaiting_approval":
+        raise HTTPException(400, "This workflow is no longer awaiting review.")
+    saved = await db.execute(
+        update(Approval).where(Approval.id == approval.id, Approval.status == "PENDING")
+        .values(status=request.action, reviewer_id=user_id, reviewer_notes=request.reviewer_notes,
+                workflow_id=workflow.id, decided_at=datetime.now(timezone.utc))
     )
-    pending_count = len(remaining_pending.scalars().all())
-
-    if pending_count == 0:
-        # All approvals for this workflow are decided — resume via LangGraph checkpointer!
-        all_apprs_res = await db.execute(
-            select(Approval)
-            .join(Finding, Approval.finding_id == Finding.id)
-            .where(Finding.workflow_id == workflow_id)
-        )
-        all_apprs = all_apprs_res.scalars().all()
-        decisions = [
-            {
-                "approval_id": a.id,
-                "finding_id": a.finding_id,
-                "status": a.status,
-                "reviewer_notes": a.reviewer_notes,
-                "decided_at": a.decided_at.isoformat() if a.decided_at else None,
-            }
-            for a in all_apprs
-        ]
-
-        from app.workflows.financial_workflow import resume_workflow
-        from app.models.workflow import WorkflowStep
-        from fastapi.encoders import jsonable_encoder
-        from sqlalchemy.orm.attributes import flag_modified
-
-        try:
-            resumed_result = await resume_workflow(
-                workflow_id=workflow_id,
-                user_id=user_id,
-                approval_decisions=decisions,
-            )
-
-            # Reload workflow in session
-            wf_res = await db.execute(select(Workflow).where(Workflow.id == workflow_id))
-            curr_wf = wf_res.scalar_one_or_none()
-            if curr_wf:
-                curr_wf.status = resumed_result.get("status", "completed")
-                curr_wf.state_data = jsonable_encoder(resumed_result)
-                flag_modified(curr_wf, "state_data")
-
-                # Add new completed steps
-                for step_name in resumed_result.get("steps_completed", []):
-                    step_check = await db.execute(
-                        select(WorkflowStep).where(
-                            WorkflowStep.workflow_id == workflow_id,
-                            WorkflowStep.step_name == step_name,
-                        )
-                    )
-                    if not step_check.scalar_one_or_none():
-                        db.add(WorkflowStep(workflow_id=workflow_id, step_name=step_name))
-
-                from app.models.report import Report
-                if curr_wf.status == "completed":
-                    db.add(Report(workflow_id=workflow_id, status="completed"))
-                await db.commit()
-        except Exception as e:
-            logger.error(f"Error resuming workflow {workflow_id}: {e}", exc_info=True)
-            raise HTTPException(500, "Decision saved but workflow resume failed. Retry from the workflow page.") from e
-
+    if saved.rowcount != 1:
+        raise HTTPException(400, "This finding has already been reviewed.")
     await db.refresh(approval)
-    return ApprovalResponse.model_validate(approval)
+    response = ApprovalResponse.model_validate(approval)
+    workflow_id = workflow.id
+    await db.commit()
+    # A saved decision survives a failed generator. Resume can be retried safely.
+    from app.api.workflows import finish_review
+    await finish_review(db, workflow_id, user_id, automatic=True)
+    return response

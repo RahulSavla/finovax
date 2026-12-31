@@ -56,7 +56,8 @@ async def lifespan(app: FastAPI):
     try:
         if settings.cloud:
             from app.database.cloud import cloud_storage
-            async with cloud_storage(engine):
+            from app.ingestion.pdf_jobs import pdf_queue
+            async with cloud_storage(engine), pdf_queue(app):
                 yield
         else:
             yield
@@ -108,6 +109,7 @@ async def health_check():
     """Health check endpoint."""
     return {
         "status": "healthy",
+        "pdf_queue": settings.cloud,
         "openrouter_fallback": settings.router_backup_enabled,
         "gemini_fallback": bool(settings.gemini_fallback and settings.active_provider == "openrouter" and settings.google_api_key not in ("", "test_key") and settings.llm_model),
         "provider": settings.active_provider,
